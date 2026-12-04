@@ -1,0 +1,31 @@
+name: check
+on:
+  push:
+  pull_request:
+  workflow_dispatch: # also runs a two-manual setup on each system
+permissions:
+  contents: read
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: node tools/check-release.mjs
+  setup:
+    if: github.event_name == 'workflow_dispatch'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    env:
+      FORCE_PRIVATE_NODE: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - if: runner.os != 'Windows'
+        run: sh setup.sh build --only vision-api,connectors --no-skill
+      - if: runner.os == 'Windows'
+        shell: powershell
+        run: powershell -ExecutionPolicy Bypass -File setup.ps1 build --only vision-api,connectors --no-skill
+      - shell: bash
+        run: test -s pi-knowledge/visualization/catalog.md && test -f pi-knowledge/visualization/vision-api/index.md && git status --porcelain && test -z "$(git status --porcelain)"

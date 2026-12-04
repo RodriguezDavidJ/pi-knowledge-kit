@@ -1,0 +1,15 @@
+# The captured docs are AVEVA's copyright and must never be committed.
+# Only hand-written routing files under pi-knowledge/ are tracked. Field notes
+# are each user's own and stay local.
+/pi-knowledge/*
+!/pi-knowledge/README.md
+!/pi-knowledge/*/
+/pi-knowledge/*/*
+!/pi-knowledge/*/index.md
+/pi-knowledge/*/catalog.md
+
+# local state, keys and the private Node
+/tools/maps/
+/tools/state/
+/.runtime/
+.env
