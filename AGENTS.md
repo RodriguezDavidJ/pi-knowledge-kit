@@ -11,9 +11,10 @@ built; offer to set it up.
 
 ## Setting it up for the user
 
-1. **Get the repo** into a short path, because some captured pages have long
-   paths: `C:\pik` on Windows, `~/pik` on macOS and Linux, unless the user named
-   another folder. Use `git clone https://github.com/RodriguezDavidJ/pi-knowledge-kit <folder>`,
+1. **Get the repo** into the folder the user named. If they named none, ask,
+   suggesting `C:\pik` on Windows or `~/pik` on macOS and Linux. On Windows,
+   warn them if the path is longer than about 20 characters, because some
+   captured pages have long paths. Use `git clone https://github.com/RodriguezDavidJ/pi-knowledge-kit <folder>`,
    or without git, download and extract
    https://github.com/RodriguezDavidJ/pi-knowledge-kit/archive/refs/heads/main.zip.
    If the folder already holds this repo, use it: setup continues where it
@@ -31,11 +32,12 @@ built; offer to set it up.
    `Skill left alone:` line and what it asks the user to do. Tell the user to
    start a new agent session so the skill loads.
 5. **Offer summaries,** which make search much better (see "Summaries" in
-   `README.md`) and spend the user's API credit. The user copies `.env.example`
-   to `.env` and adds their key themselves: never ask for a key in chat or write
-   one to a file. Run `setup.ps1 summaries` or `sh setup.sh summaries`, show the
-   user the estimate it prints, and run it again with `--yes` only after they
-   agree to it.
+   `README.md`). Run `setup.ps1 summaries` or `sh setup.sh summaries` and show
+   the user the estimate it prints. If it says to run again with `--yes`, do
+   that in the background only after the user agrees; it uses their Claude
+   plan or API credit. If it instead prints a command for the user's own
+   terminal, give them that command: it asks for an API key there. Never ask
+   for a key in chat or write one to a file.
 
 ## Rules
 

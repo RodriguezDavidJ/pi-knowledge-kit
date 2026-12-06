@@ -16,12 +16,14 @@ are trademarks of their owners.
 
 ## Quick start
 
-Paste this into Claude Code, Codex or a similar coding agent:
+Paste this into Claude Code, Codex or a similar coding agent, and fill in the
+folder you want it in:
 
-> Set up https://github.com/RodriguezDavidJ/pi-knowledge-kit for me. Put it in
-> `C:\pik` (on macOS or Linux, `~/pik`) and follow its AGENTS.md.
+> Set up https://github.com/RodriguezDavidJ/pi-knowledge-kit for me in
+> ________ and follow its AGENTS.md.
 
-It downloads the kit, runs setup (about 30 minutes) and tells you when it's
+On Windows, pick a short path such as `C:\pik`, because some captured pages
+have very long paths. Your agent downloads the kit, runs setup (about 30 minutes) and tells you when it's
 ready. Start a new agent session afterwards, then ask a PI System question.
 
 ## Set up by hand
@@ -65,15 +67,20 @@ Every page can carry a one-sentence summary. Without them your agent can search
 page titles and full text, but not a short description of each page, so it finds
 things less reliably: "average" matches 17 PI Server catalog lines with
 summaries and none without. They aren't included here because they are derived
-from AVEVA's text, but you can generate your own with an API key:
+from AVEVA's text, but you can generate your own.
 
-1. Copy `.env.example` to `.env`, and fill in an Anthropic key or any
-   OpenAI-compatible service, including a local model.
-2. Run `setup.ps1 summaries` or `sh setup.sh summaries` (same way as above).
+Run `setup.ps1 summaries` or `sh setup.sh summaries`, the same way as setup. It
+shows how much text it will send, and to whom, and asks before starting. If it
+stops, run it again. `--only pi-server/af-pse` limits it to one manual.
 
-It shows how much text it will send, and to whom, and asks before spending
-anything. If it stops, run it again. `--only pi-server/af-pse` limits it to one
-manual.
+- **With Claude Code** installed and signed in, it uses your Claude sign-in: no
+  API key. All 43 manuals take about 15 minutes and count toward your plan's
+  usage limits.
+- **Otherwise** it asks for an Anthropic API key, hidden as you paste it and
+  never saved. All 43 manuals with Claude Haiku 5.5 cost about $1. Run it in
+  your own terminal so it can ask.
+- For another model or an OpenAI-compatible service, including a local model,
+  see `.env.example`.
 
 ## Update
 
