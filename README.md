@@ -23,8 +23,10 @@ folder you want it in:
 > ________ and follow its AGENTS.md.
 
 On Windows, pick a short path such as `C:\pik`, because some captured pages
-have very long paths. Your agent downloads the kit, runs setup (about 30 minutes) and tells you when it's
-ready. Start a new agent session afterwards, then ask a PI System question.
+have very long paths. Your agent downloads the kit, runs setup (about 30
+minutes) and tells you when it's ready. It then offers to add summaries, which
+make search better. With Claude Code these use your sign-in, so no API key is
+needed. Start a new agent session afterwards, then ask a PI System question.
 
 ## Set up by hand
 
