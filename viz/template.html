@@ -1,0 +1,2023 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>PI System Knowledge Graph</title>
+<!-- viz/template.html — 3D PI System Knowledge Graph with multi-pass WebGL bloom,
+     live/replay coding-agent telemetry, and built-in LinkedIn Recording Studio.
+     Built HTML contains titles & summaries from local captured docs: keep it local. -->
+<style>
+  :root {
+    --bg: #020309;
+    --ink: #f1f5ff;
+    --dim: #9aa9ca;
+    --faint: #586787;
+    --glass: rgba(9, 14, 30, 0.72);
+    --glass-hi: rgba(14, 21, 44, 0.86);
+    --brd: rgba(165, 195, 255, 0.16);
+    --gold: #ffcb57;
+    --violet: #b69bff;
+    --cyan: #5ae2ff;
+    --sans: "Inter", "Segoe UI Variable Display", "Segoe UI", system-ui, -apple-system, sans-serif;
+    --mono: "JetBrains Mono", "Cascadia Mono", "SF Mono", ui-monospace, Consolas, monospace;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; overflow: hidden; background: var(--bg); color: var(--ink); font-family: var(--sans); user-select: none; }
+  canvas { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
+  #gl { cursor: grab; }
+  #gl.drag { cursor: grabbing; }
+  #gl.point { cursor: pointer; }
+  #fx { pointer-events: none; }
+
+  /* Crop overlay for LinkedIn aspect ratio framing */
+  #cropMask { position: fixed; inset: 0; pointer-events: none; z-index: 4; display: none; }
+  #cropBox {
+    position: absolute; border: 1px dashed rgba(255, 255, 255, 0.35);
+    box-shadow: 0 0 0 9999px rgba(1, 2, 6, 0.72);
+  }
+  #cropLabel {
+    position: absolute; top: -24px; right: 0; font: 600 10px/1 var(--mono);
+    letter-spacing: .16em; text-transform: uppercase; color: rgba(255,255,255,0.65);
+  }
+
+  .hud { position: fixed; z-index: 5; pointer-events: none; transition: opacity .5s ease, transform .5s ease; }
+  body.intro .hud { opacity: 0; }
+
+  /* Brand top-left */
+  #brand { top: 28px; left: 32px; }
+  #brand .eyebrow { font: 600 10.5px/1 var(--mono); letter-spacing: .32em; text-transform: uppercase; color: var(--dim); }
+  #brand h1 { margin: 10px 0 0; font-weight: 250; font-size: 29px; letter-spacing: -.02em; line-height: 1.05; }
+  #brand h1 b { font-weight: 650; background: linear-gradient(95deg, #7beaff 0%, #c6a8ff 52%, #ffcb57 100%); -webkit-background-clip: text; background-clip: text; color: transparent; }
+  #brand .meta { margin-top: 9px; font: 11.5px/1 var(--mono); color: var(--dim); letter-spacing: .04em; }
+  #brand .meta b { color: var(--ink); font-weight: 550; }
+  #domLegend { display: flex; flex-direction: column; gap: 7px; margin-top: 12px; }
+  #domLegend .dom-row { display: flex; gap: 14px; flex-wrap: wrap; }
+  #domLegend span { font: 10.5px/1 var(--mono); color: var(--faint); display: inline-flex; align-items: center; gap: 5px; }
+  #domLegend i { width: 6px; height: 6px; border-radius: 50%; background: currentColor; box-shadow: 0 0 7px currentColor; }
+
+  /* Hero Agent Query Banner top-center */
+  #promptWrap {
+    top: 22px; left: 50%; transform: translateX(-50%) translateY(-8px);
+    width: min(640px, calc(100vw - 820px)); min-width: 340px; opacity: 0; pointer-events: none;
+    transition: opacity .45s ease, transform .5s cubic-bezier(.2,.85,.2,1);
+  }
+  @media (max-width: 1220px) {
+    #promptWrap { top: 146px; width: min(640px, calc(100vw - 64px)); }
+  }
+  #promptWrap.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+  #promptBox {
+    position: relative; overflow: hidden;
+    padding: 15px 22px 17px; border-radius: 16px;
+    background: linear-gradient(180deg, rgba(16, 26, 56, 0.90), rgba(7, 12, 28, 0.92));
+    border: 1px solid rgba(110, 220, 255, 0.42);
+    backdrop-filter: blur(18px); -webkit-backdrop-filter: blur(18px);
+    box-shadow: 0 20px 56px rgba(0, 0, 0, 0.68), 0 0 46px rgba(90, 226, 255, 0.22), inset 0 1px 0 rgba(255, 255, 255, 0.14);
+  }
+  #promptBox::before {
+    content: ""; position: absolute; left: 0; right: 0; top: 0; height: 2px;
+    background: linear-gradient(90deg, transparent, var(--cyan) 22%, #c6a8ff 52%, var(--gold) 82%, transparent);
+    opacity: 0.95;
+  }
+  #promptBox.pulse { animation: promptPop .65s cubic-bezier(.2, .9, .2, 1); }
+  @keyframes promptPop {
+    0% { transform: scale(0.975); box-shadow: 0 20px 56px rgba(0,0,0,0.68), 0 0 70px rgba(90,226,255,0.5); }
+    100% { transform: scale(1); }
+  }
+  #promptMeta { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 9px; }
+  #promptWho { display: inline-flex; align-items: center; gap: 8px; font: 700 10.5px/1 var(--mono); letter-spacing: .24em; text-transform: uppercase; color: var(--cyan); }
+  #promptWho::before {
+    content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--cyan);
+    box-shadow: 0 0 10px var(--cyan);
+  }
+  #phaseBadge {
+    font: 700 10px/1 var(--mono); letter-spacing: .18em; text-transform: uppercase;
+    padding: 4px 10px; border-radius: 999px; color: var(--cyan);
+    background: rgba(90, 226, 255, 0.14); border: 1px solid rgba(90, 226, 255, 0.36);
+  }
+  #phaseBadge.peek { color: var(--gold); background: rgba(255,203,87,0.16); border-color: rgba(255,203,87,0.45); }
+  #phaseBadge.read { color: #fff; background: rgba(255,255,255,0.2); border-color: rgba(255,255,255,0.55); box-shadow: 0 0 18px rgba(130,220,255,0.5); }
+  #phaseBadge.search { color: var(--violet); background: rgba(182,155,255,0.18); border-color: rgba(182,155,255,0.42); }
+  #phaseBadge.answer { color: #52f7bc; background: rgba(82,247,188,0.16); border-color: rgba(82,247,188,0.45); }
+  #promptText {
+    font: 550 18px/1.36 var(--sans); color: #ffffff; letter-spacing: -.01em;
+    text-shadow: 0 0 22px rgba(125, 220, 255, 0.22);
+    display: flex; align-items: baseline; gap: 10px;
+  }
+  #promptText::before { content: "❯"; color: var(--cyan); font: 700 16px/1 var(--mono); flex: none; }
+
+  /* Status pill top-right */
+  #status { top: 28px; right: 32px; display: flex; align-items: center; gap: 8px; pointer-events: auto; }
+  .pillBtn {
+    display: inline-flex; align-items: center; gap: 8px; padding: 8px 13px; border-radius: 999px;
+    font: 600 10.5px/1 var(--mono); letter-spacing: .16em; text-transform: uppercase;
+    color: var(--ink); background: var(--glass); border: 1px solid var(--brd);
+    backdrop-filter: blur(10px); cursor: pointer; transition: background .18s, border-color .18s;
+  }
+  .pillBtn:hover { background: var(--glass-hi); border-color: rgba(175,205,255,0.36); }
+  .pillBtn.active { border-color: rgba(90,226,255,0.55); color: var(--cyan); }
+  .pillBtn.rec { border-color: rgba(255,77,109,0.75); color: #ff6b86; background: rgba(80,12,24,0.65); }
+  #pill i { width: 7px; height: 7px; border-radius: 50%; background: var(--faint); }
+  #pill.on i { background: #ff4d6d; animation: beat 1.5s infinite; }
+  #pill.replay i { background: var(--cyan); box-shadow: 0 0 10px var(--cyan); }
+  #pill.demo i { background: var(--violet); box-shadow: 0 0 10px var(--violet); }
+  #pill .sub { color: var(--dim); font-weight: 500; letter-spacing: .06em; text-transform: none; }
+  @keyframes beat { 0%{box-shadow:0 0 0 0 rgba(255,77,109,.75)} 70%{box-shadow:0 0 0 9px rgba(255,77,109,0)} 100%{box-shadow:0 0 0 0 rgba(255,77,109,0)} }
+
+  /* Activity feed bottom-left */
+  #scrim { position: fixed; left: 0; right: 0; bottom: 0; height: 240px; z-index: 3; pointer-events: none;
+    background: linear-gradient(180deg, transparent, rgba(2, 3, 9, 0.52) 55%, rgba(2, 3, 9, 0.85)); }
+  #feed { left: 32px; bottom: 28px; width: min(560px, 52vw); }
+  body.studio-open #feed { bottom: 96px; }
+  #feed .row {
+    display: grid; grid-template-columns: 92px 1fr auto; align-items: baseline; gap: 10px;
+    font: 12.5px/1.3 var(--sans); padding: 5px 0; color: var(--ink);
+    animation: rowin .42s cubic-bezier(.2,.85,.2,1); transition: opacity .9s ease;
+  }
+  #feed .row .k { font: 600 9.5px/1 var(--mono); letter-spacing: .16em; text-transform: uppercase; }
+  #feed .row .t { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #feed .row .t em { font-style: normal; color: var(--dim); }
+  #feed .row .n { font: 10.5px/1 var(--mono); color: var(--faint); }
+  #feed .k.read { color: #fff; text-shadow: 0 0 12px rgba(130,225,255,0.8); }
+  #feed .k.peek { color: var(--gold); text-shadow: 0 0 10px rgba(255,203,87,0.45); }
+  #feed .k.search { color: var(--violet); }
+  #feed .k.scan { color: var(--cyan); }
+  #feed .k.answer { color: #52f7bc; }
+  @keyframes rowin { from { opacity: 0; transform: translateY(8px); filter: blur(3px); } }
+
+  /* Stats bottom-right */
+  #stats { right: 32px; bottom: 28px; display: flex; gap: 26px; text-align: right; }
+  body.studio-open #stats { bottom: 96px; }
+  #stats div { min-width: 66px; }
+  #stats b { display: block; font: 300 28px/1 var(--sans); font-variant-numeric: tabular-nums; letter-spacing: -.02em; }
+  #stats span { display: block; margin-top: 7px; font: 600 9.5px/1 var(--mono); letter-spacing: .2em; text-transform: uppercase; color: var(--dim); }
+  #stats .r b { color: #fff; text-shadow: 0 0 18px rgba(135,230,255,0.55); }
+  #stats .p b { color: var(--gold); text-shadow: 0 0 14px rgba(255,203,87,0.35); }
+  #stats .h b { color: var(--violet); }
+  #stats .h.muted { opacity: 0.3; }
+
+  /* Floating Read Cards */
+  #cards { position: fixed; inset: 0; pointer-events: none; z-index: 4; }
+  .card {
+    position: absolute; transform: translate(-50%, -100%); max-width: 340px;
+    padding: 9px 13px 10px; border-radius: 11px;
+    background: linear-gradient(180deg, rgba(13, 20, 42, 0.86), rgba(7, 11, 24, 0.88));
+    border: 1px solid rgba(255, 255, 255, 0.16); backdrop-filter: blur(10px);
+    box-shadow: 0 12px 36px rgba(0, 0, 0, 0.55), 0 0 28px var(--glow, rgba(90,226,255,0.2));
+    transition: opacity .65s ease;
+  }
+  .card .m { font: 600 9px/1 var(--mono); letter-spacing: .18em; text-transform: uppercase; color: var(--c, #7beaff); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .card .tt { margin-top: 5px; font: 600 13px/1.25 var(--sans); color: #fff; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .card .sn { margin-top: 4px; font: 400 11px/1.35 var(--sans); color: var(--dim); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+  .card.in { animation: cardin .45s cubic-bezier(.2,.9,.2,1.08); }
+  @keyframes cardin { from { opacity: 0; transform: translate(-50%, -82%) scale(.93); filter: blur(5px); } }
+
+  /* LinkedIn Studio Dock bottom-center */
+  #studio {
+    position: fixed; z-index: 7; left: 50%; bottom: 18px; transform: translateX(-50%);
+    width: min(920px, calc(100vw - 48px)); padding: 10px 14px; border-radius: 14px;
+    background: rgba(8, 13, 28, 0.88); border: 1px solid rgba(165, 195, 255, 0.2);
+    backdrop-filter: blur(16px); box-shadow: 0 16px 48px rgba(0, 0, 0, 0.65);
+    display: none; flex-direction: column; gap: 9px; pointer-events: auto;
+  }
+  body.studio-open #studio { display: flex; }
+  .st-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; justify-content: space-between; }
+  .st-group { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+  .st-btn {
+    padding: 5px 10px; border-radius: 7px; border: 1px solid var(--brd);
+    background: rgba(255,255,255,0.04); color: var(--dim); cursor: pointer;
+    font: 600 10.5px/1 var(--mono); letter-spacing: .08em; text-transform: uppercase;
+    transition: all .15s;
+  }
+  .st-btn:hover { color: var(--ink); border-color: rgba(175,205,255,0.38); background: rgba(120,160,255,0.1); }
+  .st-btn.on { color: #fff; border-color: rgba(90,226,255,0.55); background: rgba(90,226,255,0.16); }
+  .st-btn.gold.on { color: var(--gold); border-color: rgba(255,203,87,0.55); background: rgba(255,203,87,0.14); }
+  .st-btn.rec { color: #ff7a92; border-color: rgba(255,77,109,0.45); }
+  .st-btn.rec.on { color: #fff; background: #e12d4b; border-color: #ff6b86; box-shadow: 0 0 18px rgba(255,77,109,0.55); }
+  .st-sep { width: 1px; height: 18px; background: var(--brd); margin: 0 2px; }
+
+  /* Timeline scrubber */
+  #timelineWrap { display: flex; align-items: center; gap: 10px; width: 100%; }
+  #tTime { font: 500 10.5px/1 var(--mono); color: var(--dim); min-width: 82px; font-variant-numeric: tabular-nums; }
+  #scrub {
+    position: relative; flex: 1; height: 18px; cursor: pointer; display: flex; align-items: center;
+  }
+  #scrubTrack { position: relative; width: 100%; height: 4px; border-radius: 4px; background: rgba(255,255,255,0.12); overflow: visible; }
+  #scrubFill { position: absolute; left: 0; top: 0; bottom: 0; width: 0%; border-radius: 4px; background: linear-gradient(90deg, var(--violet), var(--cyan), #fff); }
+  #scrubKnob {
+    position: absolute; top: 50%; left: 0%; width: 11px; height: 11px; border-radius: 50%;
+    transform: translate(-50%, -50%); background: #fff; box-shadow: 0 0 10px var(--cyan);
+  }
+  #scrubTicks { position: absolute; inset: -4px 0; pointer-events: none; }
+  .tick { position: absolute; top: 0; bottom: 0; width: 2px; border-radius: 2px; opacity: 0.75; }
+
+  /* Hover Tooltip */
+  #tip {
+    position: fixed; z-index: 9; pointer-events: none; display: none; max-width: 340px;
+    padding: 11px 14px; border-radius: 12px; background: rgba(5, 9, 20, 0.94); border: 1px solid var(--brd);
+    box-shadow: 0 14px 40px rgba(0, 0, 0, 0.6);
+  }
+  #tip .m { font: 600 9.5px/1 var(--mono); letter-spacing: .18em; text-transform: uppercase; }
+  #tip .tt { margin-top: 6px; font: 600 13.5px/1.3 var(--sans); }
+  #tip .s { margin-top: 6px; font: 12px/1.45 var(--sans); color: var(--dim); }
+  #tip .p { margin-top: 8px; font: 10px/1.4 var(--mono); color: var(--faint); word-break: break-all; }
+
+  /* Search box */
+  #search { position: fixed; z-index: 8; top: 96px; left: 50%; transform: translateX(-50%); width: 360px; display: none; }
+  #search input {
+    width: 100%; padding: 10px 14px; border-radius: 10px; border: 1px solid rgba(165,195,255,0.28); outline: none;
+    background: rgba(7, 11, 24, 0.92); color: var(--ink); font: 13px var(--sans); backdrop-filter: blur(12px);
+  }
+  #search .res { margin-top: 6px; border-radius: 10px; background: rgba(7, 11, 24, 0.96); border: 1px solid var(--brd); overflow: hidden; }
+  #search .res div { padding: 8px 12px; font-size: 12.5px; cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #search .res div.sel, #search .res div:hover { background: rgba(90,226,255,0.14); }
+  #search .res em { font-style: normal; color: var(--faint); font: 10.5px var(--mono); margin-left: 8px; }
+
+  #keys { top: 76px; right: 32px; display: flex; flex-direction: column; align-items: flex-end; gap: 6px; font: 10.5px/1 var(--mono); color: var(--faint); }
+  #keys .key-row { display: inline-flex; align-items: center; gap: 8px; }
+  #keys .key-item { display: inline-flex; align-items: center; gap: 4px; }
+  #keys kbd { font: inherit; color: var(--dim); border: 1px solid var(--brd); border-radius: 4px; padding: 2px 5px; background: rgba(255,255,255,0.035); }
+</style>
+</head>
+<body class="intro">
+<canvas id="gl"></canvas>
+<canvas id="fx"></canvas>
+<div id="cards"></div>
+
+<div id="cropMask"><div id="cropBox"><div id="cropLabel"></div></div></div>
+
+<div id="brand" class="hud">
+  <div class="eyebrow">pi-knowledge-kit</div>
+  <h1>PI System <b>Knowledge Graph</b></h1>
+  <div class="meta" id="meta"></div>
+  <div id="domLegend" class="chrome"></div>
+</div>
+
+<div id="promptWrap" class="hud">
+  <div id="promptBox">
+    <div id="promptMeta">
+      <span id="promptWho">AGENT QUERY</span>
+      <span id="phaseBadge">STANDBY</span>
+    </div>
+    <div id="promptText"></div>
+  </div>
+</div>
+
+<div id="status" class="hud">
+  <div id="pill" class="pillBtn"><i></i><span id="mode">Explore</span><span class="sub" id="modesub"></span></div>
+  <button id="btnStudio" class="pillBtn chrome" title="Toggle LinkedIn Studio (S)">Studio</button>
+</div>
+<div id="keys" class="hud chrome">
+  <div class="key-row">
+    <span class="key-item"><kbd>Drag</kbd> rotate</span>
+    <span class="key-item"><kbd>Scroll</kbd> zoom</span>
+    <span class="key-item"><kbd>/</kbd> find</span>
+  </div>
+  <div class="key-row">
+    <span class="key-item"><kbd>O</kbd> orbit</span>
+    <span class="key-item"><kbd>A</kbd> autopilot</span>
+    <span class="key-item"><kbd>S</kbd> studio</span>
+  </div>
+  <div class="key-row">
+    <span class="key-item"><kbd>D</kbd> demo</span>
+    <span class="key-item"><kbd>Space</kbd> play/pause</span>
+    <span class="key-item"><kbd>C</kbd> clear</span>
+  </div>
+</div>
+
+<div id="scrim"></div>
+<div id="feed" class="hud"></div>
+<div id="stats" class="hud">
+  <div class="h" id="statHitWrap"><b id="nHit">0</b><span>search hits</span></div>
+  <div class="p"><b id="nPeek">0</b><span>frontmatter</span></div>
+  <div class="r"><b id="nRead">0</b><span>pages read</span></div>
+</div>
+
+<div id="studio" class="chrome">
+  <div id="timelineWrap">
+    <button class="st-btn on" id="btnPlay">Play</button>
+    <button class="st-btn" id="btnRestart" title="Restart timeline (R)">↺</button>
+    <div id="scrub"><div id="scrubTrack"><div id="scrubFill"></div><div id="scrubTicks"></div><div id="scrubKnob"></div></div></div>
+    <span id="tTime">0:00 / 0:00</span>
+    <button class="st-btn" id="btnSpeed">1×</button>
+    <button class="st-btn on" id="btnLoop">Loop</button>
+  </div>
+  <div class="st-row">
+    <div class="st-group">
+      <button class="st-btn on" id="btnOrbit" title="Toggle continuous 3D orbital drift (O)">Orbit</button>
+      <button class="st-btn on" id="btnAuto" title="Toggle autopilot focus camera (A)">Autopilot</button>
+      <button class="st-btn" id="btnDemo" title="Run curated PI System Q&A demo (D)">Demo Story</button>
+      <button class="st-btn" id="btnClear" title="Clear graph, feed & counters (C)">Clear</button>
+      <span class="st-sep"></span>
+      <button class="st-btn on" data-crop="full">Full</button>
+      <button class="st-btn" data-crop="16:9">16:9</button>
+      <button class="st-btn" data-crop="4:5">4:5</button>
+      <button class="st-btn" data-crop="1:1">1:1</button>
+    </div>
+    <div class="st-group">
+      <button class="st-btn rec" id="btnRec" title="Record WebM video for LinkedIn">● Record WebM</button>
+    </div>
+  </div>
+</div>
+
+<div id="tip"></div>
+<div id="search"><input id="q" placeholder="Find a PI System doc page…" autocomplete="off" spellcheck="false" /><div class="res" id="qres"></div></div>
+
+<script>
+const DATA = /*GRAPH_DATA*/null;
+(() => {
+"use strict";
+const $ = (id) => document.getElementById(id);
+const N = DATA.ids.length;
+const POS = Float32Array.from(DATA.pos3);
+const KIND = DATA.kinds, DOM = DATA.dom, PARENT = DATA.parent;
+const PALETTE = {
+  "pi-server": "#3ad4ff",
+  visualization: "#a57cff",
+  "data-ingress": "#ff5488",
+  developer: "#2cf2b3",
+  connect: "#ffad42",
+  notes: "#fff09c",
+};
+const NAMES = {
+  "pi-server": "PI Server",
+  visualization: "Visualization",
+  "data-ingress": "Data Ingress",
+  developer: "Developer",
+  connect: "CONNECT",
+  notes: "Field Notes",
+};
+const EXTRA = ["#76a4ff", "#ff9b66", "#b8ff6b"];
+const hex = (h) => { const v = parseInt(h.slice(1), 16); return [(v >> 16) / 255, ((v >> 8) & 255) / 255, (v & 255) / 255]; };
+const DCOL = DATA.domains.map((d, i) => hex(PALETTE[d] || EXTRA[i % EXTRA.length]));
+const COL_HIT = [0.71, 0.61, 1.0];
+const COL_PEEK = [1.0, 0.80, 0.34];
+const COL_READ = [1.0, 1.0, 1.0];
+const css = (c, a = 1) => `rgba(${c[0] * 255 | 0},${c[1] * 255 | 0},${c[2] * 255 | 0},${a})`;
+const idIndex = new Map(DATA.ids.map((id, i) => [id, i]));
+
+// ---- Graph structure & indices --------------------------------------------------
+const edges = []; // [a, b, isLink]
+const edgeMap = new Map();
+const addEdgeRec = (a, b, isLink) => {
+  const idx = edges.length;
+  edges.push([a, b, isLink]);
+  const key = a < b ? `${a}:${b}` : `${b}:${a}`;
+  edgeMap.set(key, idx);
+};
+for (let i = 0; i < N; i++) if (PARENT[i] >= 0) addEdgeRec(PARENT[i], i, 0);
+for (let j = 0; j < DATA.links.length; j += 2) addEdgeRec(DATA.links[j], DATA.links[j + 1], 1);
+const E = edges.length;
+const adj = Array.from({ length: N }, () => []);
+const crossAdj = Array.from({ length: N }, () => []);
+edges.forEach(([a, b, isLink], e) => {
+  adj[a].push(e); adj[b].push(e);
+  if (isLink) { crossAdj[a].push(b); crossAdj[b].push(a); }
+});
+const bundleOf = new Int32Array(N).fill(-1);
+for (let i = 0; i < N; i++) { let p = i; while (p >= 0 && KIND[p] !== 1) p = PARENT[p]; bundleOf[i] = p; }
+const domainNode = DATA.domains.map((_, d) => { for (let i = 0; i < N; i++) if (KIND[i] === 0 && DOM[i] === d) return i; return -1; });
+const domainCenter = DATA.domains.map((_, d) => {
+  let x = 0, y = 0, z = 0, c = 0;
+  for (let i = 0; i < N; i++) if (DOM[i] === d) { x += POS[i * 3]; y += POS[i * 3 + 1]; z += POS[i * 3 + 2]; c++; }
+  return c ? [x / c, y / c, z / c, c] : [0, 0, 0, 0];
+});
+const domainRadius = domainCenter.map(([cx, cy, cz], d) => {
+  const rs = [];
+  for (let i = 0; i < N; i++) if (DOM[i] === d) rs.push(Math.hypot(POS[i * 3] - cx, POS[i * 3 + 1] - cy, POS[i * 3 + 2] - cz));
+  rs.sort((a, b) => a - b);
+  return rs[Math.floor(rs.length * 0.88)] || 90;
+});
+
+const counts = { pages: N - DATA.domains.length, manuals: KIND.filter((k) => k === 1).length, links: DATA.links.length / 2 };
+$("meta").innerHTML = `<b>${counts.pages.toLocaleString()}</b> pages · <b>${counts.manuals}</b> manuals · <b>${counts.links.toLocaleString()}</b> wiki cross-links`;
+const ROW1_DOMS = new Set(["pi-server", "visualization", "data-ingress"]);
+const domChip = (d, i) => `<span style="color:${css(DCOL[i])}"><i></i><span style="color:var(--faint)">${NAMES[d] || d}</span></span>`;
+const row1 = DATA.domains.map((d, i) => [d, i]).filter(([d]) => ROW1_DOMS.has(d)).map(([d, i]) => domChip(d, i));
+const row2 = DATA.domains.map((d, i) => [d, i]).filter(([d]) => !ROW1_DOMS.has(d)).map(([d, i]) => domChip(d, i));
+$("domLegend").innerHTML = [row1, row2].filter((r) => r.length).map((r) => `<div class="dom-row">${r.join("")}</div>`).join("");
+
+// ---- Canvases & Multi-Pass WebGL Bloom Setup ------------------------------------
+const glc = $("gl"), fxc = $("fx");
+const gl = glc.getContext("webgl", { antialias: false, alpha: false, preserveDrawingBuffer: true });
+const fx = fxc.getContext("2d");
+let W = 0, H = 0, DPR = 1, FOCAL = 800;
+
+function compile(vs, fs) {
+  const p = gl.createProgram();
+  for (const [type, src] of [[gl.VERTEX_SHADER, vs], [gl.FRAGMENT_SHADER, fs]]) {
+    const s = gl.createShader(type);
+    gl.shaderSource(s, src); gl.compileShader(s);
+    if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s));
+    gl.attachShader(p, s);
+  }
+  gl.linkProgram(p);
+  if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p));
+  return p;
+}
+
+const CAM_GLSL = `
+uniform vec3 u_eye; uniform vec3 u_right; uniform vec3 u_up; uniform vec3 u_fwd;
+uniform vec2 u_res; uniform float u_focal; uniform float u_intro;
+float introT(float seed) { float t = clamp(u_intro * 1.65 - seed * 0.65, 0.0, 1.0); return 1.0 - pow(1.0 - t, 3.0); }
+vec4 proj3(vec3 p, out float depth) {
+  vec3 v = p - u_eye;
+  depth = dot(v, u_fwd);
+  float z = max(depth, 10.0);
+  float sx = dot(v, u_right) * (u_focal / z);
+  float sy = dot(v, u_up) * (u_focal / z);
+  float clipZ = clamp((z - 10.0) / 8000.0, 0.0, 1.0) * 2.0 - 1.0;
+  return vec4(sx / (u_res.x * 0.5), sy / (u_res.y * 0.5), depth < 10.0 ? 2.0 : clipZ, 1.0);
+}`;
+
+// Volumetric nebula cloud billboards (behind nodes)
+const nebulaProg = compile(`
+precision mediump float;
+attribute vec3 a_pos; attribute vec3 a_col; attribute float a_rad;
+${CAM_GLSL}
+uniform float u_dpr;
+varying vec3 v_col; varying float v_a;
+void main() {
+  float depth;
+  gl_Position = proj3(a_pos, depth);
+  float ps = (a_rad * u_focal / max(depth, 80.0)) * u_dpr;
+  gl_PointSize = clamp(ps, 12.0, 1200.0);
+  v_col = a_col;
+  v_a = smoothstep(5500.0, 400.0, depth) * u_intro;
+}`, `
+precision mediump float;
+varying vec3 v_col; varying float v_a;
+void main() {
+  float d = length(gl_PointCoord - 0.5) * 2.0;
+  if (d > 1.0) discard;
+  float g = exp(-d * d * 3.8) * (1.0 - d * d);
+  gl_FragColor = vec4(v_col * g * 0.11 * v_a, 1.0);
+}`);
+
+// 3D Starfield
+const starProg = compile(`
+precision mediump float;
+attribute vec3 a_pos; attribute float a_sz; attribute vec3 a_col;
+${CAM_GLSL}
+uniform float u_dpr; uniform float u_time;
+varying vec3 v_col; varying float v_tw;
+void main() {
+  float depth;
+  gl_Position = proj3(a_pos, depth);
+  gl_PointSize = a_sz * u_dpr;
+  v_col = a_col;
+  v_tw = (0.55 + 0.45 * sin(u_time * 1.4 + a_pos.x * 0.03 + a_pos.y * 0.05)) * smoothstep(7500.0, 1000.0, depth);
+}`, `
+precision mediump float;
+varying vec3 v_col; varying float v_tw;
+void main() {
+  float d = length(gl_PointCoord - 0.5) * 2.0;
+  if (d > 1.0) discard;
+  float a = exp(-d * d * 5.0) * v_tw * 0.55;
+  gl_FragColor = vec4(v_col * a, 1.0);
+}`);
+
+// 3D Edges (distinct base filaments + active glow + tier tint)
+const edgeProg = compile(`
+precision mediump float;
+attribute vec3 a_pos; attribute vec3 a_from; attribute vec4 a_col; attribute float a_seed; attribute vec2 a_glow;
+${CAM_GLSL}
+varying vec4 v_col; varying vec2 v_glow; varying float v_fade;
+void main() {
+  float t = introT(a_seed);
+  float depth;
+  gl_Position = proj3(mix(a_from, a_pos, t), depth);
+  float df = smoothstep(5200.0, 350.0, depth);
+  v_col = a_col;
+  v_glow = a_glow;
+  v_fade = t * t * (0.28 + 0.72 * df);
+}`, `
+precision mediump float;
+uniform float u_edge;
+varying vec4 v_col; varying vec2 v_glow; varying float v_fade;
+void main() {
+  float g = v_glow.x;
+  float tier = v_glow.y; // 1=hit, 2=peek(gold), 3=read(white-cyan)
+  vec3 tc = tier > 2.5 ? vec3(0.88, 0.97, 1.0) : tier > 1.5 ? vec3(1.0, 0.80, 0.34) : vec3(0.75, 0.65, 1.0);
+  vec3 c = mix(v_col.rgb, tc, clamp(g * 1.15, 0.0, 1.0));
+  float a = v_col.a * u_edge + g * (tier > 2.5 ? 1.15 : tier > 1.5 ? 0.82 : 0.35);
+  gl_FragColor = vec4(c * a * v_fade, 1.0);
+}`);
+
+// 3D Nodes with distinct visual signature per tier in fragment shader!
+// a_dyn = (act, res, tier) where tier: 0=idle, 1=hit(violet ping), 2=peek(gold ring!), 3=read(white supernova!)
+const nodeProg = compile(`
+precision mediump float;
+attribute vec3 a_pos; attribute vec3 a_from; attribute vec3 a_col; attribute vec2 a_meta; attribute vec3 a_dyn;
+${CAM_GLSL}
+uniform float u_dpr; uniform float u_scale;
+varying vec3 v_col; varying vec3 v_dyn; varying float v_fade; varying float v_hub; varying float v_df;
+void main() {
+  float t = introT(a_meta.y);
+  float depth;
+  gl_Position = proj3(mix(a_from, a_pos, t), depth);
+  float ps = u_focal / max(depth, 100.0);
+  float act = a_dyn.x, res = a_dyn.y, tier = a_dyn.z;
+  float base = a_meta.x * clamp(ps * 1.45, 0.45, 3.6) * u_scale;
+  float boost = tier > 2.5 ? (act * 58.0 + res * 9.0) : tier > 1.5 ? (act * 34.0 + res * 7.0) : (act * 18.0 + res * 3.0);
+  gl_PointSize = clamp((base * 2.4 + boost) * u_dpr, 2.0, 220.0);
+  v_col = a_col;
+  v_dyn = a_dyn;
+  v_fade = t;
+  v_hub = clamp(a_meta.x / 10.0, 0.0, 1.0);
+  v_df = smoothstep(5200.0, 320.0, depth);
+}`, `
+precision mediump float;
+varying vec3 v_col; varying vec3 v_dyn; varying float v_fade; varying float v_hub; varying float v_df;
+void main() {
+  vec2 p = (gl_PointCoord - 0.5) * 2.0;
+  float d = length(p);
+  if (d > 1.0) discard;
+  float act = v_dyn.x, res = v_dyn.y, tier = v_dyn.z;
+
+  // Base star core + soft nebula halo
+  float coreR = mix(0.32, 0.14, clamp(act, 0.0, 1.0));
+  float core = smoothstep(coreR, coreR * 0.35, d);
+  float halo = exp(-d * d * mix(7.5, 3.2, clamp(act, 0.0, 1.0))) * (1.0 - d);
+  float a = core * (0.42 + 0.42 * v_hub + 0.45 * res) + halo * (0.12 + 0.28 * v_hub + 0.38 * res);
+  vec3 c = mix(v_col, vec3(1.0), core * (0.18 + 0.42 * res));
+
+  // Tier 1 (Search Hit): crisp ice-violet radar twinkle
+  if (tier > 0.5 && tier < 1.5 && act > 0.01) {
+    vec3 hc = vec3(0.75, 0.63, 1.0);
+    float ping = exp(-d * d * 5.0) * act * 0.85;
+    c = mix(c, hc, clamp(act * 0.85, 0.0, 1.0));
+    a += ping;
+  }
+  // Tier 2 (Frontmatter Peek): unmistakable warm gold/amber LUMINOUS RING around node!
+  else if (tier >= 1.5 && tier < 2.5 && (act > 0.01 || res > 0.18)) {
+    float rGlow = max(act, res * 0.42);
+    float ring = exp(-pow((d - 0.58) / 0.11, 2.0)) * rGlow * 1.35;
+    float inner = smoothstep(0.28, 0.08, d) * rGlow * 0.9;
+    vec3 gc = vec3(1.0, 0.82, 0.34);
+    c = mix(c, gc, clamp(ring + rGlow * 0.75, 0.0, 1.0));
+    a += ring + inner;
+  }
+  // Tier 3 (Full Read): sustained white-hot supernova + chromatic diffraction cross-flare!
+  else if (tier >= 2.5 && (act > 0.01 || res > 0.4)) {
+    float flare = max(act, res * 0.35);
+    float burst = exp(-d * d * 2.8) * (1.0 - d) * flare * 1.75;
+    float spikeX = exp(-abs(p.y) * 18.0) * exp(-abs(p.x) * 2.8) * act * 1.1;
+    float spikeY = exp(-abs(p.x) * 18.0) * exp(-abs(p.y) * 3.4) * act * 0.75;
+    vec3 hot = mix(v_col, vec3(1.0), clamp(0.45 + act * 0.55, 0.0, 1.0));
+    c = mix(c, hot, clamp(flare * 0.9, 0.0, 1.0)) + vec3(0.95, 0.98, 1.0) * (spikeX + spikeY);
+    a += burst + (spikeX + spikeY) * 0.6;
+  }
+
+  gl_FragColor = vec4(c * a * v_fade * (0.35 + 0.65 * v_df), 1.0);
+}`);
+
+// Full-screen post-processing shaders (bright pass, Gaussian blur, ACES filmic composite)
+const QUAD_VS = `attribute vec2 a_p; varying vec2 v_uv; void main(){ v_uv = a_p * 0.5 + 0.5; gl_Position = vec4(a_p, 0.0, 1.0); }`;
+const brightProg = compile(QUAD_VS, `
+precision mediump float;
+uniform sampler2D u_tex; varying vec2 v_uv;
+void main() {
+  vec3 c = texture2D(u_tex, v_uv).rgb;
+  float l = max(c.r, max(c.g, c.b));
+  float s = smoothstep(0.24, 0.85, l);
+  gl_FragColor = vec4(c * s, 1.0);
+}`);
+const blurProg = compile(QUAD_VS, `
+precision mediump float;
+uniform sampler2D u_tex; uniform vec2 u_dir; varying vec2 v_uv;
+void main() {
+  vec3 sum = texture2D(u_tex, v_uv).rgb * 0.227027;
+  sum += texture2D(u_tex, v_uv + u_dir * 1.384615).rgb * 0.316216;
+  sum += texture2D(u_tex, v_uv - u_dir * 1.384615).rgb * 0.316216;
+  sum += texture2D(u_tex, v_uv + u_dir * 3.230769).rgb * 0.070270;
+  sum += texture2D(u_tex, v_uv - u_dir * 3.230769).rgb * 0.070270;
+  gl_FragColor = vec4(sum, 1.0);
+}`);
+const compProg = compile(QUAD_VS, `
+precision mediump float;
+uniform sampler2D u_scene; uniform sampler2D u_bloom; uniform float u_bloomAmt;
+varying vec2 v_uv;
+vec3 aces(vec3 x) {
+  return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0);
+}
+void main() {
+  vec2 d = v_uv - 0.5;
+  // Subtle deep-space radial backdrop
+  vec3 bg = mix(vec3(0.018, 0.028, 0.068), vec3(0.005, 0.008, 0.020), clamp(length(d) * 1.45, 0.0, 1.0));
+  vec3 sc = texture2D(u_scene, v_uv).rgb;
+  vec3 bl = texture2D(u_bloom, v_uv).rgb;
+  vec3 col = aces(bg + sc + bl * u_bloomAmt);
+  // Crisp cinematic vignette
+  col *= 1.0 - dot(d, d) * 0.42;
+  gl_FragColor = vec4(col, 1.0);
+}`);
+
+function mkBuf(data, usage = gl.STATIC_DRAW) {
+  const b = gl.createBuffer();
+  gl.bindBuffer(gl.ARRAY_BUFFER, b);
+  gl.bufferData(gl.ARRAY_BUFFER, data, usage);
+  return b;
+}
+function bindAttr(prog, name, buf, size) {
+  const loc = gl.getAttribLocation(prog, name);
+  if (loc < 0) return -1;
+  gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+  gl.enableVertexAttribArray(loc);
+  gl.vertexAttribPointer(loc, size, gl.FLOAT, false, 0, 0);
+  return loc;
+}
+const quadBuf = mkBuf(new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]));
+
+let fbos = null;
+function makeFBO(w, h) {
+  const tex = gl.createTexture();
+  gl.bindTexture(gl.TEXTURE_2D, tex);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+  const fb = gl.createFramebuffer();
+  gl.bindFramebuffer(gl.FRAMEBUFFER, fb);
+  gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0);
+  return { fb, tex, w, h };
+}
+function rebuildFBOs() {
+  if (fbos) for (const k of Object.keys(fbos)) { gl.deleteFramebuffer(fbos[k].fb); gl.deleteTexture(fbos[k].tex); }
+  const sw = Math.max(2, glc.width), sh = Math.max(2, glc.height);
+  const bw = Math.max(2, (sw / 3) | 0), bh = Math.max(2, (sh / 3) | 0);
+  fbos = { scene: makeFBO(sw, sh), bA: makeFBO(bw, bh), bB: makeFBO(bw, bh) };
+  gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+}
+
+// ---- Build Static GPU Buffers ---------------------------------------------------
+let seed = 29;
+const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+
+// Nebula cloud puffs around domain centroids and major manuals
+const nebPos = [], nebCol = [], nebRad = [];
+domainCenter.forEach(([cx, cy, cz], d) => {
+  const c = DCOL[d], R = domainRadius[d];
+  nebPos.push(cx, cy, cz); nebCol.push(c[0], c[1], c[2]); nebRad.push(R * 2.1);
+  for (let k = 0; k < 3; k++) {
+    nebPos.push(cx + (rnd() - 0.5) * R * 1.1, cy + (rnd() - 0.5) * R * 1.1, cz + (rnd() - 0.5) * R * 0.9);
+    nebCol.push(c[0], c[1], c[2]);
+    nebRad.push(R * (0.9 + rnd() * 0.7));
+  }
+});
+const nebCount = nebRad.length;
+const nebBuf = { pos: mkBuf(new Float32Array(nebPos)), col: mkBuf(new Float32Array(nebCol)), rad: mkBuf(new Float32Array(nebRad)) };
+
+// 3D Starfield sphere
+const STAR_N = 900;
+const sPos = new Float32Array(STAR_N * 3), sSz = new Float32Array(STAR_N), sCol = new Float32Array(STAR_N * 3);
+for (let i = 0; i < STAR_N; i++) {
+  const u = rnd() * 2 - 1, th = rnd() * Math.PI * 2, r = 1800 + rnd() * 2800;
+  const s = Math.sqrt(1 - u * u);
+  sPos[i * 3] = Math.cos(th) * s * r; sPos[i * 3 + 1] = u * r; sPos[i * 3 + 2] = Math.sin(th) * s * r;
+  sSz[i] = rnd() < 0.08 ? 2.4 : 1.2;
+  const tint = rnd();
+  sCol.set(tint < 0.3 ? [0.7, 0.85, 1] : tint < 0.6 ? [0.95, 0.95, 1] : [0.85, 0.78, 1], i * 3);
+}
+const starBuf = { pos: mkBuf(sPos), sz: mkBuf(sSz), col: mkBuf(sCol) };
+
+// Node buffers
+const degree = new Float32Array(N);
+for (const [a, b] of edges) { degree[a]++; degree[b]++; }
+const from = new Float32Array(N * 3), col = new Float32Array(N * 3), meta = new Float32Array(N * 2), nodeSeed = new Float32Array(N);
+for (let i = 0; i < N; i++) {
+  const dn = domainNode[DOM[i]] >= 0 ? domainNode[DOM[i]] : i;
+  from[i * 3] = POS[dn * 3] * 0.12; from[i * 3 + 1] = POS[dn * 3 + 1] * 0.12; from[i * 3 + 2] = POS[dn * 3 + 2] * 0.12;
+  const c = DCOL[DOM[i]];
+  const tint = KIND[i] === 2 ? 0.8 + rnd() * 0.2 : 1;
+  col.set([c[0] * tint, c[1] * tint, c[2] * tint], i * 3);
+  const sz = KIND[i] === 0 ? 11.5 : KIND[i] === 1 ? 5.6 : KIND[i] === 3 ? 4.2 : 1.2 + Math.min(2.1, Math.sqrt(degree[i]) * 0.26);
+  const dc = domainCenter[DOM[i]];
+  const dist = Math.hypot(POS[i * 3] - dc[0], POS[i * 3 + 1] - dc[1], POS[i * 3 + 2] - dc[2]) / (domainRadius[DOM[i]] * 1.5);
+  nodeSeed[i] = Math.min(1, (KIND[i] === 0 ? 0 : KIND[i] === 1 ? 0.15 : 0.25) + dist * 0.48 + rnd() * 0.25);
+  meta[i * 2] = sz; meta[i * 2 + 1] = nodeSeed[i];
+}
+const dyn = new Float32Array(N * 3);
+const nodeBuf = { pos: mkBuf(POS), from: mkBuf(from), col: mkBuf(col), meta: mkBuf(meta), dyn: mkBuf(dyn, gl.DYNAMIC_DRAW) };
+
+// Edge buffers
+const ePos = new Float32Array(E * 6), eFrom = new Float32Array(E * 6), eCol = new Float32Array(E * 8), eSeed = new Float32Array(E * 2);
+const eGlow = new Float32Array(E * 4); // per vertex: (glow, tier)
+edges.forEach(([a, b, isLink], e) => {
+  ePos.set([POS[a * 3], POS[a * 3 + 1], POS[a * 3 + 2], POS[b * 3], POS[b * 3 + 1], POS[b * 3 + 2]], e * 6);
+  eFrom.set([from[a * 3], from[a * 3 + 1], from[a * 3 + 2], from[b * 3], from[b * 3 + 1], from[b * 3 + 2]], e * 6);
+  const ca = DCOL[DOM[a]], cb = DCOL[DOM[b]];
+  const al = isLink ? 0.032 : KIND[a] === 0 ? 0.13 : 0.095;
+  const wl = isLink ? 0.35 : 0.05;
+  eCol.set([
+    ca[0] + (1 - ca[0]) * wl, ca[1] + (1 - ca[1]) * wl, ca[2] + (1 - ca[2]) * wl, al,
+    cb[0] + (1 - cb[0]) * wl, cb[1] + (1 - cb[1]) * wl, cb[2] + (1 - cb[2]) * wl, al,
+  ], e * 8);
+  eSeed[e * 2] = nodeSeed[a]; eSeed[e * 2 + 1] = nodeSeed[b];
+});
+const edgeBuf = { pos: mkBuf(ePos), from: mkBuf(eFrom), col: mkBuf(eCol), seed: mkBuf(eSeed), glow: mkBuf(eGlow, gl.DYNAMIC_DRAW) };
+
+// ---- 3D Camera & Projection -----------------------------------------------------
+const cam = { tx: 0, ty: 0, tz: 0, yaw: 0.38, pitch: 0.26, dist: 1950 };
+const tgt = { tx: 0, ty: 0, tz: 0, yaw: 0.38, pitch: 0.26, dist: 1950 };
+let fitDist = 1950;
+let autopilot = true, orbitOn = true, userUntil = 0;
+let camBasis = { eye: [0, 0, 2000], right: [1, 0, 0], up: [0, 1, 0], fwd: [0, 0, -1] };
+
+function computeBasis() {
+  const cy = Math.cos(cam.yaw), sy = Math.sin(cam.yaw), cp = Math.cos(cam.pitch), sp = Math.sin(cam.pitch);
+  const fx = -sy * cp, fy = -sp, fz = -cy * cp;
+  const eye = [cam.tx - fx * cam.dist, cam.ty - fy * cam.dist, cam.tz - fz * cam.dist];
+  // right = normalize(cross(fwd, [0,1,0])) = normalize([-fz, 0, fx])
+  const rl = Math.hypot(fz, fx) || 1;
+  const rx = -fz / rl, ry = 0, rz = fx / rl;
+  // up = cross(right, fwd)
+  const ux = ry * fz - rz * fy, uy = rz * fx - rx * fz, uz = rx * fy - ry * fx;
+  camBasis = { eye, right: [rx, ry, rz], up: [ux, uy, uz], fwd: [fx, fy, fz] };
+}
+function project3D(x, y, z) {
+  const { eye, right, up, fwd } = camBasis;
+  const vx = x - eye[0], vy = y - eye[1], vz = z - eye[2];
+  const depth = vx * fwd[0] + vy * fwd[1] + vz * fwd[2];
+  if (depth < 12) return null;
+  const s = FOCAL / depth;
+  const sx = W * 0.5 + (vx * right[0] + vy * right[1] + vz * right[2]) * s;
+  const sy = H * 0.5 - (vx * up[0] + vy * up[1] + vz * up[2]) * s;
+  return [sx, sy, depth, s];
+}
+
+function resize() {
+  DPR = Math.min(window.devicePixelRatio || 1, 2);
+  W = innerWidth; H = innerHeight;
+  FOCAL = Math.min(W, H) * 0.92;
+  glc.width = fxc.width = Math.round(W * DPR);
+  glc.height = fxc.height = Math.round(H * DPR);
+  fitDist = Math.max(1450, 1950 * (Math.min(W, H) / Math.min(W, H * 1.12)) * (W < H ? 1.35 : 1.0));
+  rebuildFBOs();
+  updateCropBox();
+}
+
+// ---- Activity State & 3-Tier Visual Envelopes -----------------------------------
+const PROFILE = {
+  hit:  { rank: 1, peak: 0.45, rise: 0.05, hold: 0.02, decay: 0.65, res: 0.10, edge: 0.16 },
+  peek: { rank: 2, peak: 0.85, rise: 0.12, hold: 0.48, decay: 1.85, res: 0.36, edge: 0.52 },
+  read: { rank: 3, peak: 1.00, rise: 0.22, hold: 2.30, decay: 4.50, res: 0.88, edge: 1.00 },
+};
+const actStart = new Float64Array(N).fill(-1);
+const actKind = new Array(N);
+const res = new Float32Array(N);
+const resTier = new Float32Array(N);
+const active = new Set();
+const pending = []; // [time, node, kind]
+const rings = []; // {x, y, z, t0, dur, r0, r1, col, w, isPeek}
+const pulses = []; // synaptic pulses along REAL edges: {a, b, t0, dur, col, width, tier}
+const arcs = []; // 3D elevated arcs between consecutive read pages: {a, b, t0, col}
+const cards = [];
+const scheduledFns = []; // [time, fn] — cleared cleanly on reset/scrub!
+let focusNode = -1;
+const focusPts = []; // {x, y, z, w, t}
+const seen = { hit: new Set(), peek: new Set(), read: new Set() };
+const statEls = { hit: $("nHit"), peek: $("nPeek"), read: $("nRead") };
+const shown = { hit: 0, peek: 0, read: 0 };
+const glowTouched = [];
+let now = performance.now() / 1000;
+let currentPrompt = "", currentPhase = "STANDBY", currentPhaseCls = "";
+const feedLog = []; // mirrored for video recorder HUD!
+
+function scheduleAt(delaySec, fn) {
+  if (delaySec <= 0) fn();
+  else scheduledFns.push([now + delaySec, fn]);
+}
+
+function envelope(k, t) {
+  const p = PROFILE[k];
+  if (t < 0) return 0;
+  if (t < p.rise) return p.peak * (t / p.rise);
+  if (t < p.rise + p.hold) return p.peak;
+  const u = t - p.rise - p.hold;
+  return u > p.decay * 3.2 ? -1 : p.peak * Math.exp(-u / (p.decay * 0.55));
+}
+
+function ancestors(i) {
+  const path = [];
+  let cur = i;
+  while (cur >= 0 && path.length < 10) {
+    path.push(cur);
+    cur = PARENT[cur];
+  }
+  return path.reverse(); // [domain, manual, ..., node]
+}
+
+function firePathPulses(i, tier, baseDelay = 0) {
+  const path = ancestors(i);
+  const col = tier === 3 ? DCOL[DOM[i]] : COL_PEEK;
+  const stepDur = tier === 3 ? 0.24 : 0.20;
+  for (let k = 0; k < path.length - 1; k++) {
+    pulses.push({
+      a: path[k], b: path[k + 1],
+      t0: now + baseDelay + k * (stepDur * 0.65),
+      dur: stepDur,
+      col,
+      width: tier === 3 ? 2.4 : 1.5,
+      tier,
+    });
+  }
+}
+
+function light(i, k, delay = 0) {
+  if (delay > 0) { pending.push([now + delay, i, k]); return; }
+  const p = PROFILE[k];
+  const cur = actKind[i];
+  if (actStart[i] >= 0 && cur && PROFILE[cur].rank > p.rank && now - actStart[i] < PROFILE[cur].rise + PROFILE[cur].hold + 0.5) return;
+  actStart[i] = now; actKind[i] = k; active.add(i);
+  res[i] = Math.max(res[i], p.res);
+  resTier[i] = Math.max(resTier[i], p.rank);
+  for (const s of ["hit", "peek", "read"]) if (PROFILE[s].rank <= p.rank) seen[s].add(i);
+
+  const x = POS[i * 3], y = POS[i * 3 + 1], z = POS[i * 3 + 2];
+  const c = DCOL[DOM[i]];
+  if (k === "peek") {
+    rings.push({ x, y, z, t0: now, dur: 1.25, r0: 4, r1: 30, col: COL_PEEK, w: 1.5, isPeek: true });
+    if (pulses.length < 180) firePathPulses(i, 2, 0);
+  } else if (k === "read") {
+    rings.push({ x, y, z, t0: now, dur: 1.6, r0: 6, r1: 95, col: COL_READ, w: 2.2, isPeek: false });
+    rings.push({ x, y, z, t0: now + 0.16, dur: 2.4, r0: 6, r1: 165, col: c, w: 1.4, isPeek: false });
+    firePathPulses(i, 3, 0);
+    // Fire synaptic cascades out along REAL wiki cross-links + direct neighbors
+    const targets = crossAdj[i].slice(0, 26);
+    if (targets.length < 10) {
+      for (const e of adj[i]) {
+        const o = edges[e][0] === i ? edges[e][1] : edges[e][0];
+        if (!targets.includes(o)) targets.push(o);
+        if (targets.length >= 22) break;
+      }
+    }
+    targets.forEach((o, n) => {
+      pulses.push({ a: i, b: o, t0: now + 0.14 + n * 0.028, dur: 0.78 + rnd() * 0.45, col: c, width: 1.9, tier: 3 });
+      light(o, "hit", 0.52 + n * 0.025);
+    });
+  }
+}
+
+function setPrompt(text, phase, cls = "", who = null) {
+  if (who) $("promptWho").textContent = who;
+  if (text !== null && text !== undefined) {
+    const changed = text && text !== currentPrompt;
+    currentPrompt = text;
+    $("promptText").textContent = text;
+    $("promptWrap").classList.toggle("show", !!text);
+    if (changed) {
+      const box = $("promptBox");
+      box.classList.remove("pulse");
+      void box.offsetWidth;
+      box.classList.add("pulse");
+    }
+  }
+  if (phase) {
+    currentPhase = phase;
+    currentPhaseCls = cls;
+    const b = $("phaseBadge");
+    b.textContent = phase;
+    b.className = cls;
+  }
+}
+
+function ingest(e) {
+  if (e.agent) $("promptWho").textContent = `${e.agent.toUpperCase()} · AGENT QUERY`;
+  if (e.type === "prompt" && e.prompt) {
+    setPrompt(e.prompt, "ORIENTING", "", e.agent ? `${e.agent.toUpperCase()} · AGENT QUERY` : "AGENT QUERY");
+    addFeedRow("scan", "question", esc(trunc(e.prompt, 74)), "");
+    return;
+  }
+  if (e.type === "answer") {
+    setPrompt(null, "SYNTHESIZING ANSWER", "answer");
+    addFeedRow("answer", "synthesized", e.preview ? esc(trunc(e.preview, 72)) : "Answer grounded in read docs", `${seen.read.size} cited`);
+    // Gentle celebratory shimmer across all read nodes and smooth camera pullback
+    for (const i of seen.read) {
+      rings.push({ x: POS[i * 3], y: POS[i * 3 + 1], z: POS[i * 3 + 2], t0: now + rnd() * 0.35, dur: 1.7, r0: 4, r1: 58, col: [0.32, 0.97, 0.74], w: 1.2, isPeek: false });
+    }
+    focusPts.length = 0; // let autopilot pull back smoothly to admire the lit constellation
+    return;
+  }
+
+  const items = [];
+  for (const it of e.items || []) { const i = idIndex.get(it.id); if (i !== undefined) items.push([i, it.k]); }
+  const reads = items.filter(([, k]) => k === "read");
+  const peeks = items.filter(([, k]) => k === "peek");
+  const hits = items.filter(([, k]) => k === "hit");
+
+  if (reads.length) setPrompt(null, "READING DOCS", "read");
+  else if (peeks.length) setPrompt(null, "SKIMMING FRONTMATTER", "peek");
+  else if (hits.length) setPrompt(null, "SEARCHING CORPUS", "search");
+  else if (e.scan?.length) setPrompt(null, "SCANNING CATALOG", "");
+
+  hits.forEach(([i], n) => light(i, "hit", Math.min(0.85, n * 0.011) + rnd() * 0.14));
+  peeks.forEach(([i], n) => light(i, "peek", 0.12 + Math.min(0.95, n * 0.045)));
+  reads.forEach(([i], n) => {
+    const d = 0.08 + n * 0.75;
+    light(i, "read", d);
+    scheduleAt(d, () => {
+      card(i);
+      moveFocus(i);
+    });
+  });
+
+  if (!reads.length && peeks.length && peeks.length <= 4) {
+    peeks.forEach(([i], n) => scheduleAt(0.1 + n * 0.45, () => moveFocus(i, false)));
+  }
+
+  for (const d of e.scan || []) d === "*" ? orient() : scanDomain(DATA.domains.indexOf(d));
+
+  const w = (k) => (k === "read" ? 5 : k === "peek" ? 1.6 : 0.2);
+  for (const [i, k] of items.slice(0, 120)) {
+    const wt = w(k);
+    if (wt > 0) focusPts.push({ x: POS[i * 3], y: POS[i * 3 + 1], z: POS[i * 3 + 2], w: wt, t: now });
+  }
+  pushFeed(e, reads, peeks, hits);
+}
+
+function orient() {
+  rings.push({ x: 0, y: 0, z: 0, t0: now, dur: 2.5, r0: 25, r1: 1100, col: [0.6, 0.88, 1], w: 1.6, world: true });
+  domainNode.forEach((i) => i >= 0 && light(i, "peek", Math.hypot(POS[i * 3], POS[i * 3 + 1], POS[i * 3 + 2]) / 1100 * 1.8));
+}
+function scanDomain(d) {
+  if (d < 0) return;
+  const [cx, cy, cz] = domainCenter[d];
+  const R = domainRadius[d] * 1.5;
+  rings.push({ x: cx, y: cy, z: cz, t0: now, dur: 1.8, r0: 15, r1: R, col: DCOL[d], w: 2.2, world: true });
+  for (let i = 0; i < N; i++) {
+    if (DOM[i] === d && (KIND[i] === 1 || rnd() < 0.25)) {
+      light(i, "hit", (Math.hypot(POS[i * 3] - cx, POS[i * 3 + 1] - cy, POS[i * 3 + 2] - cz) / R) * 1.4);
+    }
+  }
+  focusPts.push({ x: cx, y: cy, z: cz, w: 6, t: now });
+}
+function moveFocus(i, drawArc = true) {
+  if (drawArc && focusNode >= 0 && focusNode !== i) {
+    arcs.push({ a: focusNode, b: i, t0: now, col: DCOL[DOM[i]] });
+    if (arcs.length > 50) arcs.shift();
+  }
+  focusNode = i;
+}
+function card(i) {
+  const el = document.createElement("div");
+  el.className = "card in";
+  const c = DCOL[DOM[i]];
+  el.style.setProperty("--c", css(c));
+  el.style.setProperty("--glow", css(c, 0.25));
+  const b = bundleOf[i];
+  const manual = trunc(b >= 0 && b !== i ? clean(DATA.titles[b]) : NAMES[DATA.domains[DOM[i]]] || DATA.domains[DOM[i]], 46);
+  const summary = DATA.summaries[i] || "";
+  el.innerHTML = `<div class="m"></div><div class="tt"></div>${summary ? `<div class="sn"></div>` : ""}`;
+  el.querySelector(".m").textContent = manual;
+  el.querySelector(".tt").textContent = DATA.titles[i];
+  if (summary) el.querySelector(".sn").textContent = summary;
+  $("cards").appendChild(el);
+  cards.push({ el, i, t0: now, manual, title: DATA.titles[i], summary, col: c });
+  while (cards.length > 3) { const o = cards.shift(); o.el.remove(); }
+}
+
+const feedEl = $("feed");
+function addFeedRow(cls, k, htmlText, metaText) {
+  const el = document.createElement("div");
+  el.className = "row";
+  el.innerHTML = `<span class="k ${cls}">${k}</span><span class="t">${htmlText}</span><span class="n">${metaText}</span>`;
+  feedEl.appendChild(el);
+  feedLog.push({ cls, k, text: el.querySelector(".t").textContent, meta: metaText });
+  while (feedEl.children.length > 6) { feedEl.firstChild.remove(); feedLog.shift(); }
+  [...feedEl.children].forEach((row, idx, all) => {
+    row.style.opacity = String(0.28 + 0.72 * Math.pow((idx + 1) / all.length, 1.35));
+  });
+}
+function pushFeed(e, reads, peeks, hits) {
+  if (e.scan?.includes("*")) addFeedRow("scan", "orient", "Reads corpus index map", "");
+  const cats = (e.scan || []).filter((d) => d !== "*");
+  if (cats.length) addFeedRow("scan", "catalog", cats.map((d) => NAMES[d] || d).join(", "), "");
+  const lbl = e.query || e.label;
+  if (lbl && !(reads.length && e.quoted === false) && (hits.length || peeks.length || !reads.length)) {
+    const n = hits.length + peeks.length;
+    const txt = e.quoted === false ? esc(trunc(lbl, 66)) : `<em>“</em>${esc(trunc(lbl, 66))}<em>”</em>`;
+    addFeedRow(peeks.length && !hits.length ? "peek" : "search", peeks.length && !hits.length ? "frontmatter" : "search", txt, n ? `${n} match${n > 1 ? "es" : ""}` : "");
+  } else if (peeks.length > 1) addFeedRow("peek", "frontmatter", `Loaded ${peeks.length} page summaries`, "");
+  else if (peeks.length === 1) addFeedRow("peek", "frontmatter", esc(DATA.titles[peeks[0][0]]), esc(shortManual(peeks[0][0])));
+  else if (hits.length && !reads.length) addFeedRow("search", "search hits", `${hits.length} candidate pages`, "");
+  reads.forEach(([i]) => addFeedRow("read", "full read", esc(DATA.titles[i]), esc(shortManual(i))));
+}
+
+const clean = (t) => t.replace(/^Welcome to (the )?/i, "");
+const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
+const trunc = (s, n) => (s.length > n ? s.slice(0, n - 1) + "…" : s);
+const shortManual = (i) => { const b = bundleOf[i]; return b >= 0 && b !== i ? trunc(clean(DATA.titles[b]), 28) : ""; };
+
+function resetActivity(keepPrompt = false, snapCounters = false) {
+  actStart.fill(-1); actKind.fill(undefined); res.fill(0); resTier.fill(0);
+  active.clear(); pending.length = rings.length = pulses.length = arcs.length = focusPts.length = scheduledFns.length = 0;
+  for (const s of Object.values(seen)) s.clear();
+  cards.forEach((c) => c.el.remove()); cards.length = 0;
+  focusNode = -1; prevHover = -1; feedEl.innerHTML = ""; feedLog.length = 0;
+  dyn.fill(0); eGlow.fill(0); glowTouched.length = 0; dynDirty = true;
+  if (snapCounters) {
+    for (const k of ["hit", "peek", "read"]) {
+      shown[k] = 0;
+      statEls[k].textContent = "0";
+    }
+  }
+  if (!keepPrompt) setPrompt("", "STANDBY", "");
+}
+
+function clearGraph() {
+  if (player.playing) player.playing = false;
+  if (player.kind === "demo") {
+    player.events = []; player.duration = 0; player.time = 0; player.cursor = 0; player.kind = "none";
+    renderScrubTicks();
+    $("scrubFill").style.width = "0%";
+    $("scrubKnob").style.left = "0%";
+    $("tTime").textContent = "0:00 / 0:00";
+    if (serverMode === "live") setMode("on", "Live", "watching agent");
+    else if (!serverMode) setMode("", "Static", "press D · or run live");
+  }
+  resetActivity(false, true);
+  userUntil = 0;
+  tgt.tx = 0; tgt.ty = 0; tgt.tz = 0; tgt.dist = fitDist;
+  syncStudioButtons();
+}
+
+// ---- Timeline Player (drives BOTH Replay mode AND Curated LinkedIn Demo Stories) -
+const player = {
+  events: [],
+  duration: 0,
+  time: 0,
+  cursor: 0,
+  playing: false,
+  speed: 1,
+  loop: true,
+  kind: "none", // "replay" | "demo" | "none"
+};
+
+function fmtTime(s) {
+  s = Math.max(0, Math.floor(s));
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+}
+
+function loadTimeline(events, duration, kind) {
+  player.events = events;
+  player.duration = Math.max(1, duration);
+  player.time = 0;
+  player.cursor = 0;
+  player.kind = kind;
+  player.playing = true;
+  resetActivity();
+  renderScrubTicks();
+  syncStudioButtons();
+}
+
+function renderScrubTicks() {
+  const el = $("scrubTicks");
+  el.innerHTML = "";
+  if (!player.duration) return;
+  for (const e of player.events) {
+    const pct = Math.min(100, Math.max(0, (e.t / player.duration) * 100));
+    const d = document.createElement("div");
+    d.className = "tick";
+    d.style.left = pct + "%";
+    const hasRead = e.items?.some((x) => x.k === "read");
+    const hasPeek = e.items?.some((x) => x.k === "peek");
+    d.style.background = e.type === "prompt" ? "#5ae2ff" : e.type === "answer" ? "#52f7bc" : hasRead ? "#ffffff" : hasPeek ? "#ffcb57" : "#b69bff";
+    d.style.height = e.type === "prompt" || hasRead ? "12px" : "8px";
+    d.style.top = e.type === "prompt" || hasRead ? "0px" : "2px";
+    el.appendChild(d);
+  }
+}
+
+function seekTimeline(targetSec) {
+  if (!player.events.length) return;
+  targetSec = Math.max(0, Math.min(player.duration, targetSec));
+  resetActivity();
+  player.time = targetSec;
+  player.cursor = 0;
+  // Fast-forward state silently up to targetSec (replay last prompt + seen sets + last few reads)
+  let lastPrompt = null;
+  while (player.cursor < player.events.length && player.events[player.cursor].t <= targetSec) {
+    const e = player.events[player.cursor++];
+    if (e.type === "prompt") lastPrompt = e.prompt;
+    const recent = targetSec - e.t < 2.2;
+    if (recent) {
+      ingest(e);
+    } else {
+      for (const it of e.items || []) {
+        const idx = idIndex.get(it.id);
+        if (idx === undefined) continue;
+        const rk = PROFILE[it.k].rank;
+        res[idx] = Math.max(res[idx], PROFILE[it.k].res);
+        resTier[idx] = Math.max(resTier[idx], rk);
+        for (const s of ["hit", "peek", "read"]) if (PROFILE[s].rank <= rk) seen[s].add(idx);
+        if (it.k === "read") focusNode = idx;
+      }
+    }
+  }
+  if (lastPrompt) setPrompt(lastPrompt, currentPhase === "STANDBY" ? "READING DOCS" : currentPhase, currentPhaseCls || "read");
+  dynDirty = true;
+}
+
+function stepTimeline(dt) {
+  if (!player.playing || !player.events.length) return;
+  player.time += dt * player.speed;
+  while (player.cursor < player.events.length && player.events[player.cursor].t <= player.time) {
+    ingest(player.events[player.cursor++]);
+  }
+  if (player.time >= player.duration) {
+    if (player.loop) {
+      player.time = 0;
+      player.cursor = 0;
+      resetActivity();
+    } else {
+      player.playing = false;
+      syncStudioButtons();
+    }
+  }
+}
+
+// ---- Curated Realistic PI System Q&A Demo Builder -------------------------------
+function buildDemoTimeline() {
+  const scenarios = [
+    {
+      prompt: "How do I backfill an Asset Analytics expression without overwriting existing archived PI Point values?",
+      terms: ["backfill", "analysis", "analyses", "recalculate", "archive", "output"],
+      domain: "pi-server",
+    },
+    {
+      prompt: "How do I configure a PI Vision display with URL parameters and collection criteria?",
+      terms: ["vision", "display", "collection", "url", "parameter", "symbol"],
+      domain: "visualization",
+    },
+    {
+      prompt: "How do I authenticate against PI Web API using Kerberos or Bearer tokens and batch requests?",
+      terms: ["web api", "kerberos", "bearer", "batch", "authentication", "stream"],
+      domain: "developer",
+    },
+    {
+      prompt: "How does PI Buffer Subsystem handle fan-out buffering to a PI Data Archive collective?",
+      terms: ["buffer", "collective", "fan", "pibufss", "interface", "queue"],
+      domain: "data-ingress",
+    },
+  ];
+  const scoreNode = (i, terms, prefDom) => {
+    if (KIND[i] !== 2) return 0;
+    const text = (DATA.titles[i] + " " + DATA.summaries[i]).toLowerCase();
+    let s = DATA.domains[DOM[i]] === prefDom ? 2 : 0;
+    for (const t of terms) if (text.includes(t)) s += 3;
+    s += Math.min(3, crossAdj[i].length * 0.4);
+    return s;
+  };
+
+  const evs = [];
+  let t = 0.7;
+  for (const sc of scenarios) {
+    const scored = [];
+    for (let i = 0; i < N; i++) {
+      const s = scoreNode(i, sc.terms, sc.domain);
+      if (s >= 5) scored.push([i, s]);
+    }
+    if (scored.length < 3) continue;
+    scored.sort((a, b) => b[1] - a[1]);
+    const topReads = [scored[0][0]];
+    // Pick a real cross-linked neighbor if available so synaptic edges light up authentically!
+    const linkedNb = crossAdj[topReads[0]].find((nb) => KIND[nb] === 2);
+    if (linkedNb !== undefined) topReads.push(linkedNb);
+    else if (scored[1]) topReads.push(scored[1][0]);
+    if (scored[2] && !topReads.includes(scored[2][0])) topReads.push(scored[2][0]);
+
+    const peeks = scored.slice(0, 14).map(([i]) => i);
+    const hits = scored.slice(14, 58).map(([i]) => i);
+    const dom = DATA.domains[DOM[topReads[0]]];
+
+    evs.push({ t, type: "prompt", prompt: sc.prompt, items: [], scan: [] });
+    t += 0.9;
+    evs.push({ t, type: "tool", label: `Scan ${dom} catalog`, quoted: false, items: [], scan: [dom] });
+    t += 1.1;
+    if (hits.length) {
+      evs.push({ t, type: "tool", query: sc.terms.slice(0, 2).join(" "), quoted: true, items: hits.map((i) => ({ id: DATA.ids[i], k: "hit" })), scan: [] });
+      t += 0.95;
+    }
+    evs.push({ t, type: "tool", query: sc.terms.slice(0, 3).join(" | "), quoted: true, items: peeks.map((i) => ({ id: DATA.ids[i], k: "peek" })), scan: [] });
+    t += 1.45;
+    for (const r of topReads) {
+      evs.push({ t, type: "tool", label: null, quoted: false, items: [{ id: DATA.ids[r], k: "read" }], scan: [] });
+      t += 2.35;
+    }
+    evs.push({ t, type: "answer", preview: `Synthesized guidance citing ${topReads.length} authoritative AVEVA docs`, items: [], scan: [] });
+    t += 3.2;
+  }
+  return { events: evs, duration: t + 1.5 };
+}
+
+function startDemo() {
+  const { events, duration } = buildDemoTimeline();
+  setMode("demo", "Demo", "curated PI Q&A");
+  loadTimeline(events, duration, "demo");
+}
+
+// ---- Mode: Live SSE / Replay JSON / Standalone Demo -----------------------------
+const pill = $("pill");
+let serverMode = null;
+function setMode(kind, label, sub = "") {
+  pill.className = `pillBtn ${kind}`;
+  $("mode").textContent = label;
+  $("modesub").textContent = sub;
+}
+
+if (location.protocol.startsWith("http")) {
+  const es = new EventSource("/events");
+  es.onmessage = async (m) => {
+    const e = JSON.parse(m.data);
+    if (e.hello) {
+      serverMode = e.hello.mode;
+      if (e.hello.mode === "live") {
+        setMode("on", "Live", "watching agent");
+      } else if (e.hello.mode === "replay") {
+        setMode("replay", "Replay", e.hello.speed && e.hello.speed !== 1 ? `${e.hello.speed}×` : "");
+        try {
+          const r = await fetch("/replay-data");
+          const payload = await r.json();
+          player.speed = payload.speed || 1;
+          player.loop = payload.loop ?? true;
+          loadTimeline(payload.events, payload.duration, "replay");
+        } catch {}
+      }
+      return;
+    }
+    if (e.reset) return resetActivity();
+    if (player.kind === "demo") { player.playing = false; player.kind = "none"; }
+    ingest(e);
+  };
+  es.onerror = () => { if (pill.classList.contains("on")) setMode("", "Offline", "server stopped"); };
+} else {
+  setMode("", "Static", "press D · or run live");
+}
+if (/[?&]demo\b/.test(location.search)) setTimeout(() => startDemo(), 2200);
+
+// ---- LinkedIn Crop & Built-in 60fps WebM Video Recorder -------------------------
+let cropMode = "full";
+function getCropRect() {
+  if (cropMode === "full") return { x: 0, y: 0, w: W, h: H, label: "" };
+  const ratios = { "16:9": 16 / 9, "4:5": 4 / 5, "1:1": 1 };
+  const r = ratios[cropMode];
+  const pad = 28;
+  const maxW = W - pad * 2, maxH = H - pad * 2;
+  let w = maxW, h = w / r;
+  if (h > maxH) { h = maxH; w = h * r; }
+  return { x: Math.round((W - w) / 2), y: Math.round((H - h) / 2), w: Math.round(w), h: Math.round(h), label: `${cropMode} LINKEDIN FRAME (${Math.round(w)}×${Math.round(h)})` };
+}
+function updateCropBox() {
+  const mask = $("cropMask");
+  if (cropMode === "full") { mask.style.display = "none"; return; }
+  const r = getCropRect();
+  mask.style.display = "block";
+  const box = $("cropBox");
+  box.style.left = r.x + "px"; box.style.top = r.y + "px";
+  box.style.width = r.w + "px"; box.style.height = r.h + "px";
+  $("cropLabel").textContent = r.label;
+}
+
+let recorder = null, recChunks = [], recCanvas = null, recCtx = null, recRect = null;
+function toggleRecord() {
+  if (recorder && recorder.state === "recording") {
+    recorder.stop();
+    return;
+  }
+  recRect = getCropRect();
+  const outScale = Math.min(2, window.devicePixelRatio || 1);
+  recCanvas = document.createElement("canvas");
+  recCanvas.width = Math.round(recRect.w * outScale);
+  recCanvas.height = Math.round(recRect.h * outScale);
+  recCtx = recCanvas.getContext("2d");
+
+  const mime = ["video/webm;codecs=vp9", "video/webm;codecs=vp8", "video/webm"].find((m) => MediaRecorder.isTypeSupported(m)) || "video/webm";
+  const stream = recCanvas.captureStream(60);
+  recChunks = [];
+  recorder = new MediaRecorder(stream, { mimeType: mime, videoBitsPerSecond: 12_000_000 });
+  recorder.ondataavailable = (ev) => { if (ev.data.size > 0) recChunks.push(ev.data); };
+  recorder.onstop = () => {
+    const blob = new Blob(recChunks, { type: mime });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `pi-knowledge-nebula-${cropMode.replace(":", "x")}-${Date.now()}.webm`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 5000);
+    recorder = null; recCanvas = null; recCtx = null;
+    syncStudioButtons();
+  };
+  recorder.start(250);
+  syncStudioButtons();
+}
+
+function drawRoundedRect(ctx, x, y, w, h, r) {
+  ctx.beginPath();
+  ctx.moveTo(x + r, y); ctx.lineTo(x + w - r, y); ctx.quadraticCurveTo(x + w, y, x + w, y + r);
+  ctx.lineTo(x + w, y + h - r); ctx.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
+  ctx.lineTo(x + r, y + h); ctx.quadraticCurveTo(x, y + h, x, y + h - r);
+  ctx.lineTo(x, y + r); ctx.quadraticCurveTo(x, y, x + r, y);
+  ctx.closePath();
+}
+
+// Bake crisp HUD typography into the exported WebM frame so LinkedIn videos are turnkey!
+function compositeRecordFrame() {
+  if (!recCtx || !recCanvas) return;
+  const r = recRect;
+  const sc = recCanvas.width / r.w;
+  recCtx.setTransform(1, 0, 0, 1, 0, 0);
+  recCtx.clearRect(0, 0, recCanvas.width, recCanvas.height);
+  recCtx.drawImage(glc, r.x * DPR, r.y * DPR, r.w * DPR, r.h * DPR, 0, 0, recCanvas.width, recCanvas.height);
+  recCtx.drawImage(fxc, r.x * DPR, r.y * DPR, r.w * DPR, r.h * DPR, 0, 0, recCanvas.width, recCanvas.height);
+
+  // Draw crisp broadcast HUD inside crop bounds
+  recCtx.setTransform(sc, 0, 0, sc, 0, 0);
+  const pad = 26;
+  // Title top-left
+  recCtx.fillStyle = "rgba(154,169,202,0.85)";
+  recCtx.font = "600 10px monospace";
+  recCtx.fillText("PI-KNOWLEDGE-KIT", pad, pad + 10);
+  recCtx.fillStyle = "#ffffff";
+  recCtx.font = "600 24px system-ui, sans-serif";
+  recCtx.fillText("PI System Knowledge Graph", pad, pad + 38);
+  recCtx.fillStyle = "rgba(154,169,202,0.8)";
+  recCtx.font = "11px monospace";
+  recCtx.fillText(`${counts.pages.toLocaleString()} pages · ${counts.manuals} manuals · ${counts.links.toLocaleString()} cross-links`, pad, pad + 56);
+
+  // Prominent Hero Agent Query card
+  if (currentPrompt) {
+    const pw = Math.min(r.w - pad * 2, 660);
+    const px = r.w > 980 ? (r.w - pw) / 2 : pad;
+    const py = r.w > 980 ? pad - 2 : pad + 72;
+    const maxChars = Math.max(28, Math.floor((pw - 44) / 8.8));
+    const words = currentPrompt.split(" ");
+    const lines = [];
+    let cur = "";
+    for (const wd of words) {
+      if ((cur + " " + wd).trim().length <= maxChars) cur = (cur + " " + wd).trim();
+      else { if (cur) lines.push(cur); cur = wd; if (lines.length === 1) break; }
+    }
+    if (cur && lines.length < 2) lines.push(trunc(cur, maxChars));
+    const ph = lines.length > 1 ? 82 : 64;
+    drawRoundedRect(recCtx, px, py, pw, ph, 14);
+    recCtx.fillStyle = "rgba(11, 18, 40, 0.92)";
+    recCtx.fill();
+    recCtx.strokeStyle = "rgba(105, 220, 255, 0.55)";
+    recCtx.lineWidth = 1.4;
+    recCtx.stroke();
+    recCtx.fillStyle = "#5ae2ff";
+    recCtx.font = "700 10px monospace";
+    recCtx.fillText($("promptWho").textContent || "AGENT QUERY", px + 18, py + 20);
+    recCtx.textAlign = "right";
+    recCtx.fillStyle = currentPhaseCls === "peek" ? "#ffcb57" : currentPhaseCls === "answer" ? "#52f7bc" : "#ffffff";
+    recCtx.fillText(currentPhase || "", px + pw - 18, py + 20);
+    recCtx.textAlign = "left";
+    recCtx.fillStyle = "#ffffff";
+    recCtx.font = "600 16px system-ui, sans-serif";
+    lines.forEach((ln, idx) => recCtx.fillText((idx === 0 ? "❯ " : "  ") + ln, px + 16, py + 44 + idx * 21));
+  }
+
+  // Bottom scrim + feed + counters
+  const grad = recCtx.createLinearGradient(0, r.h - 150, 0, r.h);
+  grad.addColorStop(0, "rgba(2,3,9,0)"); grad.addColorStop(1, "rgba(2,3,9,0.82)");
+  recCtx.fillStyle = grad; recCtx.fillRect(0, r.h - 150, r.w, 150);
+
+  const showFeed = feedLog.slice(-4);
+  showFeed.forEach((row, idx) => {
+    const y = r.h - pad - (showFeed.length - 1 - idx) * 20;
+    const a = 0.4 + 0.6 * ((idx + 1) / showFeed.length);
+    recCtx.fillStyle = row.cls === "read" ? `rgba(255,255,255,${a})` : row.cls === "peek" ? `rgba(255,203,87,${a})` : row.cls === "answer" ? `rgba(82,247,188,${a})` : `rgba(182,155,255,${a})`;
+    recCtx.font = "600 9.5px monospace";
+    recCtx.fillText(row.k.toUpperCase(), pad, y);
+    recCtx.fillStyle = `rgba(241,245,255,${a})`;
+    recCtx.font = "12px system-ui, sans-serif";
+    recCtx.fillText(trunc(row.text, 52), pad + 88, y);
+  });
+
+  // Counters bottom-right
+  const stats = [
+    [String(seen.read.size), "READ", "#ffffff"],
+    [String(seen.peek.size), "FRONTMATTER", "#ffcb57"],
+    [String(seen.hit.size), "HITS", "#b69bff"],
+  ];
+  recCtx.textAlign = "right";
+  stats.forEach(([val, lbl, col], idx) => {
+    const sx = r.w - pad - idx * 96;
+    recCtx.fillStyle = col;
+    recCtx.font = "300 24px system-ui, sans-serif";
+    recCtx.fillText(val, sx, r.h - pad - 14);
+    recCtx.fillStyle = "rgba(154,169,202,0.8)";
+    recCtx.font = "600 9px monospace";
+    recCtx.fillText(lbl, sx, r.h - pad);
+  });
+  recCtx.textAlign = "left";
+
+  // Floating cards mirrored onto recording canvas
+  for (const c of cards) {
+    const pr = project3D(POS[c.i * 3], POS[c.i * 3 + 1], POS[c.i * 3 + 2]);
+    if (!pr) continue;
+    const cx = pr[0] - r.x, cy = pr[1] - r.y;
+    if (cx < 0 || cx > r.w || cy < 0 || cy > r.h) continue;
+    const cw = Math.min(280, Math.max(170, c.title.length * 7.2 + 28)), ch = 46;
+    const lx = Math.max(pad, Math.min(cx + 18, r.w - cw - pad));
+    const ly = Math.max(pad + 60, Math.min(cy - 58, r.h - ch - 90));
+    drawRoundedRect(recCtx, lx, ly, cw, ch, 9);
+    recCtx.fillStyle = "rgba(11, 17, 36, 0.88)"; recCtx.fill();
+    recCtx.strokeStyle = css(c.col, 0.55); recCtx.lineWidth = 1; recCtx.stroke();
+    recCtx.fillStyle = css(c.col, 0.95); recCtx.font = "600 8.5px monospace";
+    recCtx.fillText(trunc(c.manual.toUpperCase(), 34), lx + 10, ly + 15);
+    recCtx.fillStyle = "#ffffff"; recCtx.font = "600 12px system-ui, sans-serif";
+    recCtx.fillText(trunc(c.title, 36), lx + 10, ly + 33);
+  }
+}
+
+// ---- Studio & Input Controls ----------------------------------------------------
+const SPEEDS = [0.5, 1, 1.5, 2, 3];
+function syncStudioButtons() {
+  $("btnPlay").textContent = player.playing ? "Pause" : "Play";
+  $("btnPlay").classList.toggle("on", player.playing);
+  $("btnSpeed").textContent = `${player.speed}×`;
+  $("btnLoop").classList.toggle("on", player.loop);
+  $("btnOrbit").classList.toggle("on", orbitOn);
+  $("btnAuto").classList.toggle("on", autopilot);
+  $("btnDemo").classList.toggle("on", player.kind === "demo" && player.playing);
+  $("btnRec").classList.toggle("on", !!(recorder && recorder.state === "recording"));
+  $("btnRec").textContent = recorder && recorder.state === "recording" ? "■ Stop & Save" : "● Record WebM";
+  $("btnStudio").classList.toggle("active", document.body.classList.contains("studio-open"));
+  document.querySelectorAll("[data-crop]").forEach((b) => b.classList.toggle("on", b.dataset.crop === cropMode));
+}
+
+$("btnStudio").onclick = () => { document.body.classList.toggle("studio-open"); syncStudioButtons(); };
+$("btnPlay").onclick = () => {
+  if (!player.events.length) { startDemo(); return; }
+  player.playing = !player.playing;
+  syncStudioButtons();
+};
+$("btnRestart").onclick = () => {
+  if (player.events.length) { seekTimeline(0); player.playing = true; syncStudioButtons(); }
+  else resetActivity();
+};
+$("btnSpeed").onclick = () => {
+  player.speed = SPEEDS[(SPEEDS.indexOf(player.speed) + 1) % SPEEDS.length];
+  syncStudioButtons();
+};
+$("btnLoop").onclick = () => { player.loop = !player.loop; syncStudioButtons(); };
+$("btnOrbit").onclick = () => { orbitOn = !orbitOn; if (orbitOn) userUntil = 0; syncStudioButtons(); };
+$("btnAuto").onclick = () => { autopilot = !autopilot; userUntil = 0; syncStudioButtons(); };
+$("btnDemo").onclick = () => {
+  if (player.kind === "demo" && player.playing) { player.playing = false; syncStudioButtons(); }
+  else startDemo();
+};
+$("btnClear").onclick = () => clearGraph();
+$("btnRec").onclick = () => toggleRecord();
+document.querySelectorAll("[data-crop]").forEach((b) => {
+  b.onclick = () => { cropMode = b.dataset.crop; updateCropBox(); syncStudioButtons(); };
+});
+
+let scrubbing = false;
+const scrubAt = (clientX) => {
+  if (!player.duration) return;
+  const r = $("scrubTrack").getBoundingClientRect();
+  const frac = Math.max(0, Math.min(1, (clientX - r.left) / r.width));
+  seekTimeline(frac * player.duration);
+};
+$("scrub").addEventListener("pointerdown", (e) => { scrubbing = true; $("scrub").setPointerCapture(e.pointerId); scrubAt(e.clientX); });
+$("scrub").addEventListener("pointermove", (e) => { if (scrubbing) scrubAt(e.clientX); });
+$("scrub").addEventListener("pointerup", () => { scrubbing = false; });
+
+// 3D Orbit + Pan + Zoom + Screen-Space Picking
+let drag = null, hover = -1, prevHover = -1;
+const tip = $("tip");
+function pick3D(sx, sy) {
+  let best = -1, bestScore = 16;
+  for (let i = 0; i < N; i++) {
+    const pr = project3D(POS[i * 3], POS[i * 3 + 1], POS[i * 3 + 2]);
+    if (!pr) continue;
+    const d = Math.hypot(pr[0] - sx, pr[1] - sy) - (KIND[i] < 2 ? 6 : 0);
+    if (d < bestScore) { bestScore = d; best = i; }
+  }
+  return best;
+}
+
+glc.addEventListener("pointerdown", (e) => {
+  drag = { x: e.clientX, y: e.clientY, yaw: cam.yaw, pitch: cam.pitch, tx: cam.tx, ty: cam.ty, tz: cam.tz, pan: e.shiftKey || e.button === 2, moved: false };
+  glc.setPointerCapture(e.pointerId);
+});
+glc.addEventListener("contextmenu", (e) => e.preventDefault());
+glc.addEventListener("pointermove", (e) => {
+  if (drag) {
+    const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
+    if (Math.hypot(dx, dy) > 3) drag.moved = true;
+    if (drag.moved) {
+      glc.classList.add("drag");
+      if (drag.pan) {
+        const sc = cam.dist / FOCAL;
+        const { right, up } = camBasis;
+        cam.tx = tgt.tx = drag.tx - (right[0] * dx - up[0] * dy) * sc;
+        cam.ty = tgt.ty = drag.ty - (right[1] * dx - up[1] * dy) * sc;
+        cam.tz = tgt.tz = drag.tz - (right[2] * dx - up[2] * dy) * sc;
+      } else {
+        cam.yaw = tgt.yaw = drag.yaw - dx * 0.0055;
+        cam.pitch = tgt.pitch = Math.max(-1.35, Math.min(1.35, drag.pitch + dy * 0.0055));
+      }
+      userUntil = now + 14;
+    }
+    return;
+  }
+  hover = pick3D(e.clientX, e.clientY);
+  glc.classList.toggle("point", hover >= 0);
+  if (hover >= 0) {
+    const b = bundleOf[hover];
+    tip.innerHTML = `<div class="m" style="color:${css(DCOL[DOM[hover]])}"></div><div class="tt"></div><div class="s"></div><div class="p"></div>`;
+    tip.querySelector(".m").textContent = b >= 0 && b !== hover ? clean(DATA.titles[b]) : NAMES[DATA.domains[DOM[hover]]] || "";
+    tip.querySelector(".tt").textContent = DATA.titles[hover];
+    tip.querySelector(".s").textContent = DATA.summaries[hover] || "";
+    tip.querySelector(".p").textContent = DATA.ids[hover];
+    tip.style.display = "block";
+    tip.style.left = Math.min(e.clientX + 16, W - tip.offsetWidth - 10) + "px";
+    tip.style.top = Math.min(e.clientY + 16, H - tip.offsetHeight - 10) + "px";
+  } else tip.style.display = "none";
+});
+glc.addEventListener("pointerup", (e) => {
+  glc.classList.remove("drag");
+  if (drag && !drag.moved) {
+    const i = pick3D(e.clientX, e.clientY);
+    if (i >= 0) {
+      tgt.tx = POS[i * 3]; tgt.ty = POS[i * 3 + 1]; tgt.tz = POS[i * 3 + 2];
+      tgt.dist = Math.min(cam.dist, 560);
+      userUntil = now + 16;
+      light(i, e.altKey ? "read" : "peek");
+      if (e.altKey) card(i);
+    }
+  }
+  drag = null;
+});
+glc.addEventListener("pointerleave", () => { tip.style.display = "none"; hover = -1; });
+glc.addEventListener("wheel", (e) => {
+  e.preventDefault();
+  const f = Math.exp(e.deltaY * 0.0012);
+  cam.dist = tgt.dist = Math.min(fitDist * 2.2, Math.max(180, cam.dist * f));
+  userUntil = now + 12;
+}, { passive: false });
+
+const q = $("q"), qres = $("qres"), search = $("search");
+let qsel = 0, qhits = [];
+addEventListener("keydown", (e) => {
+  if (e.target === q) {
+    if (e.key === "Escape") { search.style.display = "none"; q.blur(); }
+    if (e.key === "ArrowDown" || e.key === "ArrowUp") { qsel = (qsel + (e.key === "ArrowDown" ? 1 : -1) + qhits.length) % Math.max(1, qhits.length); renderQ(); e.preventDefault(); }
+    if (e.key === "Enter" && qhits[qsel] !== undefined) { goTo(qhits[qsel]); search.style.display = "none"; q.blur(); }
+    return;
+  }
+  if (e.ctrlKey || e.metaKey || e.altKey) return;
+  if (e.key === " ") { e.preventDefault(); $("btnPlay").click(); return; }
+  const k = e.key.toLowerCase();
+  if (k === "d") $("btnDemo").click();
+  else if (k === "o") $("btnOrbit").click();
+  else if (k === "a") $("btnAuto").click();
+  else if (k === "s") $("btnStudio").click();
+  else if (k === "c") clearGraph();
+  else if (k === "r") $("btnRestart").click();
+  else if (k === "f") document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen();
+  else if (k === "/") { search.style.display = "block"; q.value = ""; renderQ(); q.focus(); e.preventDefault(); }
+});
+q.addEventListener("input", () => { qsel = 0; renderQ(); });
+function renderQ() {
+  const s = q.value.trim().toLowerCase();
+  qhits = [];
+  if (s.length > 1) for (let i = 0; i < N && qhits.length < 8; i++) if (DATA.titles[i].toLowerCase().includes(s)) qhits.push(i);
+  qres.innerHTML = qhits.map((i, n) => `<div data-i="${i}" class="${n === qsel ? "sel" : ""}">${esc(DATA.titles[i])}<em>${esc(shortManual(i))}</em></div>`).join("");
+  qres.style.display = qhits.length ? "block" : "none";
+}
+qres.addEventListener("click", (e) => { const d = e.target.closest("[data-i]"); if (d) { goTo(+d.dataset.i); search.style.display = "none"; } });
+function goTo(i) {
+  tgt.tx = POS[i * 3]; tgt.ty = POS[i * 3 + 1]; tgt.tz = POS[i * 3 + 2]; tgt.dist = 480;
+  userUntil = now + 20; light(i, "read"); card(i);
+}
+
+// ---- Frame Update & Render Pipeline ---------------------------------------------
+let dynDirty = true, last = performance.now() / 1000, introStart = -1;
+const INTRO = 3.0;
+resize();
+addEventListener("resize", resize);
+cam.dist = fitDist * 1.45; tgt.dist = fitDist;
+cam.yaw = -0.35; tgt.yaw = 0.25;
+syncStudioButtons();
+
+function updateCamera(dt) {
+  const user = now < userUntil;
+  if (autopilot && !user) {
+    let sw = 0, sx = 0, sy = 0, sz = 0;
+    const pts = [];
+    for (let j = focusPts.length - 1; j >= 0; j--) {
+      const p = focusPts[j];
+      const age = now - p.t;
+      if (age > 13) { focusPts.splice(0, j + 1); break; }
+      const w = p.w * Math.exp(-age / 5.5);
+      sw += w; sx += p.x * w; sy += p.y * w; sz += p.z * w; pts.push([p, w]);
+    }
+    if (sw > 0.6) {
+      const mx = sx / sw, my = sy / sw, mz = sz / sw;
+      let spread = 0;
+      for (const [p, w] of pts) spread += w * ((p.x - mx) ** 2 + (p.y - my) ** 2 + (p.z - mz) ** 2);
+      spread = Math.sqrt(spread / sw);
+      tgt.tx = mx; tgt.ty = my; tgt.tz = mz;
+      tgt.dist = Math.min(fitDist * 0.92, Math.max(540, spread * 3.1 + 360));
+    } else {
+      tgt.tx = 0; tgt.ty = 0; tgt.tz = 0; tgt.dist = fitDist;
+    }
+  }
+  if (orbitOn && !user) {
+    // Smooth cinematic 3D orbital drift (toggled independently with O)
+    tgt.yaw += dt * 0.085;
+    tgt.pitch = 0.24 + Math.sin(now * 0.14) * 0.14;
+  }
+  const kp = 1 - Math.exp(-dt / (user ? 0.14 : 1.15));
+  const kd = 1 - Math.exp(-dt / (user ? 0.14 : 1.55));
+  cam.tx += (tgt.tx - cam.tx) * kp;
+  cam.ty += (tgt.ty - cam.ty) * kp;
+  cam.tz += (tgt.tz - cam.tz) * kp;
+  cam.yaw += (tgt.yaw - cam.yaw) * kp;
+  cam.pitch += (tgt.pitch - cam.pitch) * kp;
+  cam.dist = Math.exp(Math.log(cam.dist) + (Math.log(tgt.dist) - Math.log(cam.dist)) * kd);
+  computeBasis();
+}
+
+function updateActivity() {
+  for (let j = scheduledFns.length - 1; j >= 0; j--) {
+    if (scheduledFns[j][0] <= now) { const fn = scheduledFns[j][1]; scheduledFns.splice(j, 1); fn(); }
+  }
+  for (let j = pending.length - 1; j >= 0; j--) {
+    if (pending[j][0] <= now) { const [, i, k] = pending[j]; pending.splice(j, 1); light(i, k); }
+  }
+  for (const e of glowTouched) { eGlow[e * 4] = eGlow[e * 4 + 1] = eGlow[e * 4 + 2] = eGlow[e * 4 + 3] = 0; }
+  glowTouched.length = 0;
+
+  for (const i of active) {
+    const k = actKind[i];
+    const a = envelope(k, now - actStart[i]);
+    if (a < 0) {
+      active.delete(i);
+      dyn[i * 3] = 0; dyn[i * 3 + 1] = res[i]; dyn[i * 3 + 2] = resTier[i];
+      continue;
+    }
+    const rk = PROFILE[k].rank;
+    dyn[i * 3] = a; dyn[i * 3 + 1] = res[i]; dyn[i * 3 + 2] = rk;
+    const eg = a * PROFILE[k].edge;
+    if (eg > 0.02 && adj[i].length < 360) {
+      for (const e of adj[i]) {
+        if (eGlow[e * 4] < eg) {
+          eGlow[e * 4] = eGlow[e * 4 + 2] = eg;
+          eGlow[e * 4 + 1] = eGlow[e * 4 + 3] = rk;
+          glowTouched.push(e);
+        }
+      }
+    }
+  }
+  // Light up edges carrying live synaptic pulses!
+  for (const p of pulses) {
+    const t = (now - p.t0) / p.dur;
+    if (t < 0 || t > 1) continue;
+    const key = p.a < p.b ? `${p.a}:${p.b}` : `${p.b}:${p.a}`;
+    const e = edgeMap.get(key);
+    if (e !== undefined) {
+      const g = Math.sin(t * Math.PI) * (p.tier === 3 ? 0.95 : 0.65);
+      if (eGlow[e * 4] < g) {
+        eGlow[e * 4] = eGlow[e * 4 + 2] = g;
+        eGlow[e * 4 + 1] = eGlow[e * 4 + 3] = p.tier;
+        glowTouched.push(e);
+      }
+    }
+  }
+  // Restore previously hovered node so mouseover never sticks!
+  if (prevHover >= 0 && prevHover !== hover && !active.has(prevHover)) {
+    dyn[prevHover * 3] = 0;
+    dyn[prevHover * 3 + 1] = res[prevHover];
+    dyn[prevHover * 3 + 2] = resTier[prevHover];
+  }
+  if (hover >= 0) {
+    dyn[hover * 3] = Math.max(dyn[hover * 3], 0.55);
+    dyn[hover * 3 + 2] = Math.max(dyn[hover * 3 + 2], 2);
+    for (const e of adj[hover]) {
+      eGlow[e * 4] = eGlow[e * 4 + 2] = Math.max(eGlow[e * 4], 0.45);
+      eGlow[e * 4 + 1] = eGlow[e * 4 + 3] = 2;
+      glowTouched.push(e);
+    }
+  }
+  prevHover = hover;
+  dynDirty = true;
+}
+
+function setCamUniforms(p, intro) {
+  gl.useProgram(p);
+  gl.uniform3fv(gl.getUniformLocation(p, "u_eye"), camBasis.eye);
+  gl.uniform3fv(gl.getUniformLocation(p, "u_right"), camBasis.right);
+  gl.uniform3fv(gl.getUniformLocation(p, "u_up"), camBasis.up);
+  gl.uniform3fv(gl.getUniformLocation(p, "u_fwd"), camBasis.fwd);
+  gl.uniform2f(gl.getUniformLocation(p, "u_res"), W, H);
+  gl.uniform1f(gl.getUniformLocation(p, "u_focal"), FOCAL);
+  gl.uniform1f(gl.getUniformLocation(p, "u_intro"), intro);
+}
+
+function drawQuad(prog) {
+  const loc = bindAttr(prog, "a_p", quadBuf, 2);
+  gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+  if (loc >= 0) gl.disableVertexAttribArray(loc);
+}
+
+function drawGL(intro) {
+  // ---- PASS 1: Render 3D scene into scene FBO ----
+  gl.bindFramebuffer(gl.FRAMEBUFFER, fbos.scene.fb);
+  gl.viewport(0, 0, fbos.scene.w, fbos.scene.h);
+  gl.clearColor(0, 0, 0, 1);
+  gl.clear(gl.COLOR_BUFFER_BIT);
+  gl.enable(gl.BLEND);
+  gl.blendFunc(gl.ONE, gl.ONE);
+
+  // 1a. Volumetric nebula clouds
+  setCamUniforms(nebulaProg, intro);
+  gl.uniform1f(gl.getUniformLocation(nebulaProg, "u_dpr"), DPR);
+  const nl = [bindAttr(nebulaProg, "a_pos", nebBuf.pos, 3), bindAttr(nebulaProg, "a_col", nebBuf.col, 3), bindAttr(nebulaProg, "a_rad", nebBuf.rad, 1)];
+  gl.drawArrays(gl.POINTS, 0, nebCount);
+  nl.forEach((l) => l >= 0 && gl.disableVertexAttribArray(l));
+
+  // 1b. Deep 3D starfield
+  setCamUniforms(starProg, intro);
+  gl.uniform1f(gl.getUniformLocation(starProg, "u_dpr"), DPR);
+  gl.uniform1f(gl.getUniformLocation(starProg, "u_time"), now);
+  const sl = [bindAttr(starProg, "a_pos", starBuf.pos, 3), bindAttr(starProg, "a_sz", starBuf.sz, 1), bindAttr(starProg, "a_col", starBuf.col, 3)];
+  gl.drawArrays(gl.POINTS, 0, STAR_N);
+  sl.forEach((l) => l >= 0 && gl.disableVertexAttribArray(l));
+
+  // 1c. 3D Graph edges
+  setCamUniforms(edgeProg, intro);
+  gl.uniform1f(gl.getUniformLocation(edgeProg, "u_edge"), Math.min(1.65, Math.max(0.75, Math.sqrt(fitDist / cam.dist))));
+  gl.bindBuffer(gl.ARRAY_BUFFER, edgeBuf.glow); gl.bufferSubData(gl.ARRAY_BUFFER, 0, eGlow);
+  const el = [
+    bindAttr(edgeProg, "a_pos", edgeBuf.pos, 3), bindAttr(edgeProg, "a_from", edgeBuf.from, 3),
+    bindAttr(edgeProg, "a_col", edgeBuf.col, 4), bindAttr(edgeProg, "a_seed", edgeBuf.seed, 1),
+    bindAttr(edgeProg, "a_glow", edgeBuf.glow, 2),
+  ];
+  gl.drawArrays(gl.LINES, 0, E * 2);
+  el.forEach((l) => l >= 0 && gl.disableVertexAttribArray(l));
+
+  // 1d. 3D Nodes
+  setCamUniforms(nodeProg, intro);
+  gl.uniform1f(gl.getUniformLocation(nodeProg, "u_dpr"), DPR);
+  gl.uniform1f(gl.getUniformLocation(nodeProg, "u_scale"), Math.min(2.2, Math.max(0.8, Math.pow(fitDist / cam.dist, 0.32))));
+  if (dynDirty) { gl.bindBuffer(gl.ARRAY_BUFFER, nodeBuf.dyn); gl.bufferSubData(gl.ARRAY_BUFFER, 0, dyn); dynDirty = false; }
+  const pnl = [
+    bindAttr(nodeProg, "a_pos", nodeBuf.pos, 3), bindAttr(nodeProg, "a_from", nodeBuf.from, 3),
+    bindAttr(nodeProg, "a_col", nodeBuf.col, 3), bindAttr(nodeProg, "a_meta", nodeBuf.meta, 2),
+    bindAttr(nodeProg, "a_dyn", nodeBuf.dyn, 3),
+  ];
+  gl.drawArrays(gl.POINTS, 0, N);
+  pnl.forEach((l) => l >= 0 && gl.disableVertexAttribArray(l));
+
+  // ---- PASS 2: Bright-pass extract -> bA ----
+  gl.disable(gl.BLEND);
+  gl.bindFramebuffer(gl.FRAMEBUFFER, fbos.bA.fb);
+  gl.viewport(0, 0, fbos.bA.w, fbos.bA.h);
+  gl.useProgram(brightProg);
+  gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, fbos.scene.tex);
+  gl.uniform1i(gl.getUniformLocation(brightProg, "u_tex"), 0);
+  drawQuad(brightProg);
+
+  // ---- PASS 3-6: Two-stage separable Gaussian blur ----
+  gl.useProgram(blurProg);
+  gl.uniform1i(gl.getUniformLocation(blurProg, "u_tex"), 0);
+  const dirs = [
+    [fbos.bB, fbos.bA.tex, 1.4 / fbos.bA.w, 0],
+    [fbos.bA, fbos.bB.tex, 0, 1.4 / fbos.bA.h],
+    [fbos.bB, fbos.bA.tex, 2.8 / fbos.bA.w, 0],
+    [fbos.bA, fbos.bB.tex, 0, 2.8 / fbos.bA.h],
+  ];
+  for (const [dst, src, dx, dy] of dirs) {
+    gl.bindFramebuffer(gl.FRAMEBUFFER, dst.fb);
+    gl.bindTexture(gl.TEXTURE_2D, src);
+    gl.uniform2f(gl.getUniformLocation(blurProg, "u_dir"), dx, dy);
+    drawQuad(blurProg);
+  }
+
+  // ---- PASS 7: Filmic Composite to Screen ----
+  gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+  gl.viewport(0, 0, glc.width, glc.height);
+  gl.useProgram(compProg);
+  gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, fbos.scene.tex);
+  gl.uniform1i(gl.getUniformLocation(compProg, "u_scene"), 0);
+  gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, fbos.bA.tex);
+  gl.uniform1i(gl.getUniformLocation(compProg, "u_bloom"), 1);
+  gl.uniform1f(gl.getUniformLocation(compProg, "u_bloomAmt"), 1.35);
+  drawQuad(compProg);
+}
+
+function drawFX(intro) {
+  fx.setTransform(DPR, 0, 0, DPR, 0, 0);
+  fx.clearRect(0, 0, W, H);
+  fx.globalCompositeOperation = "lighter";
+  fx.lineCap = "round";
+
+  // 1. 3D Elevated traversal arcs between consecutive READ pages
+  for (let j = 0; j < arcs.length; j++) {
+    const ar = arcs[j];
+    const age = now - ar.t0;
+    const ax = POS[ar.a * 3], ay = POS[ar.a * 3 + 1], az = POS[ar.a * 3 + 2];
+    const bx = POS[ar.b * 3], by = POS[ar.b * 3 + 1], bz = POS[ar.b * 3 + 2];
+    const dist = Math.hypot(bx - ax, by - ay, bz - az);
+    const mx = (ax + bx) * 0.5, my = (ay + by) * 0.5 + dist * 0.24, mz = (az + bz) * 0.5 + dist * 0.14;
+    const draw = Math.min(1, age / 0.65);
+    const fade = 0.35 + 0.65 * Math.exp(-age / 6.5);
+    const steps = 24;
+    let started = false, head = null;
+    fx.beginPath();
+    for (let k = 0; k <= Math.floor(steps * draw); k++) {
+      const t = k / steps, u = 1 - t;
+      const px = u * u * ax + 2 * u * t * mx + t * t * bx;
+      const py = u * u * ay + 2 * u * t * my + t * t * by;
+      const pz = u * u * az + 2 * u * t * mz + t * t * bz;
+      const pr = project3D(px, py, pz);
+      if (!pr) continue;
+      if (!started) { fx.moveTo(pr[0], pr[1]); started = true; }
+      else fx.lineTo(pr[0], pr[1]);
+      head = pr;
+    }
+    if (started) {
+      fx.strokeStyle = css(ar.col, 0.72 * fade);
+      fx.lineWidth = 1.8;
+      fx.stroke();
+      if (draw < 1 && head) {
+        const g = fx.createRadialGradient(head[0], head[1], 0, head[0], head[1], 18);
+        g.addColorStop(0, "rgba(255,255,255,0.95)"); g.addColorStop(0.3, css(ar.col, 0.55)); g.addColorStop(1, css(ar.col, 0));
+        fx.fillStyle = g; fx.beginPath(); fx.arc(head[0], head[1], 18, 0, Math.PI * 2); fx.fill();
+      }
+    }
+  }
+
+  // 2. Synaptic light pulses traveling along ACTUAL graph edges (hierarchy + cross-links)
+  for (let j = pulses.length - 1; j >= 0; j--) {
+    const s = pulses[j];
+    const t = (now - s.t0) / s.dur;
+    if (t < 0) continue;
+    if (t > 1) { pulses.splice(j, 1); continue; }
+    const e = 1 - Math.pow(1 - t, 2);
+    const tail = Math.max(0, e - 0.24);
+    const ax = POS[s.a * 3], ay = POS[s.a * 3 + 1], az = POS[s.a * 3 + 2];
+    const bx = POS[s.b * 3], by = POS[s.b * 3 + 1], bz = POS[s.b * 3 + 2];
+    const p1 = project3D(ax + (bx - ax) * tail, ay + (by - ay) * tail, az + (bz - az) * tail);
+    const p2 = project3D(ax + (bx - ax) * e, ay + (by - ay) * e, az + (bz - az) * e);
+    if (!p1 || !p2) continue;
+    const g = fx.createLinearGradient(p1[0], p1[1], p2[0], p2[1]);
+    g.addColorStop(0, css(s.col, 0));
+    g.addColorStop(1, s.tier === 3 ? `rgba(255,255,255,${0.95 * (1 - t * 0.4)})` : css(COL_PEEK, 0.9 * (1 - t * 0.4)));
+    fx.strokeStyle = g;
+    fx.lineWidth = s.width;
+    fx.beginPath(); fx.moveTo(p1[0], p1[1]); fx.lineTo(p2[0], p2[1]); fx.stroke();
+    fx.fillStyle = s.tier === 3 ? `rgba(255,255,255,${0.9 * (1 - t * 0.3)})` : css(COL_PEEK, 0.9 * (1 - t * 0.3));
+    fx.beginPath(); fx.arc(p2[0], p2[1], s.tier === 3 ? 2.4 : 1.7, 0, Math.PI * 2); fx.fill();
+  }
+
+  // 3. Expanding shockwave & frontmatter reticle rings
+  for (let j = rings.length - 1; j >= 0; j--) {
+    const r = rings[j];
+    const t = (now - r.t0) / r.dur;
+    if (t < 0) continue;
+    if (t > 1) { rings.splice(j, 1); continue; }
+    const pr = project3D(r.x, r.y, r.z);
+    if (!pr) continue;
+    const e = 1 - Math.pow(1 - t, 3);
+    const rad = (r.r0 + (r.r1 - r.r0) * e) * (r.world ? pr[3] : Math.min(1.8, Math.max(0.75, pr[3] * 1.4)));
+    const alpha = (r.isPeek ? 0.85 : 0.72) * Math.pow(1 - t, 1.5);
+    fx.strokeStyle = css(r.col, alpha);
+    fx.lineWidth = r.w * (1 - t * 0.45);
+    fx.beginPath();
+    if (r.isPeek) {
+      // Crisp geometric octagonal/segmented frontmatter reticle
+      fx.setLineDash([4, 3]);
+      fx.arc(pr[0], pr[1], rad, 0, Math.PI * 2);
+      fx.stroke();
+      fx.setLineDash([]);
+    } else {
+      fx.ellipse(pr[0], pr[1], rad, rad * 0.74, 0.2, 0, Math.PI * 2);
+      fx.stroke();
+    }
+  }
+
+  // 4. Persistent glints on read pages + orbit cursor on active focus
+  for (const i of seen.read) {
+    const pr = project3D(POS[i * 3], POS[i * 3 + 1], POS[i * 3 + 2]);
+    if (!pr) continue;
+    const g = fx.createRadialGradient(pr[0], pr[1], 0, pr[0], pr[1], 9);
+    g.addColorStop(0, "rgba(255,255,255,0.92)"); g.addColorStop(0.35, css(DCOL[DOM[i]], 0.45)); g.addColorStop(1, css(DCOL[DOM[i]], 0));
+    fx.fillStyle = g; fx.beginPath(); fx.arc(pr[0], pr[1], 9, 0, Math.PI * 2); fx.fill();
+  }
+  if (focusNode >= 0) {
+    const pr = project3D(POS[focusNode * 3], POS[focusNode * 3 + 1], POS[focusNode * 3 + 2]);
+    if (pr) {
+      const a = now * 1.8;
+      for (let k = 0; k < 3; k++) {
+        fx.fillStyle = "rgba(255,255,255,0.7)";
+        fx.beginPath();
+        fx.arc(pr[0] + Math.cos(a + k * 2.094) * 14, pr[1] + Math.sin(a + k * 2.094) * 10, 1.6, 0, Math.PI * 2);
+        fx.fill();
+      }
+    }
+  }
+
+  // 5. Domain labels & close-up manual labels
+  fx.globalCompositeOperation = "source-over";
+  fx.textAlign = "center";
+  const zoomRatio = fitDist / cam.dist;
+  DATA.domains.forEach((d, k) => {
+    const [cx, cy, cz] = domainCenter[k];
+    const pr = project3D(cx, cy + domainRadius[k] * 0.52, cz);
+    if (!pr) return;
+    fx.font = `600 10.5px ${getComputedStyle(document.body).getPropertyValue("--mono")}`;
+    const a = 0.68 * Math.max(0, Math.min(1, (intro - 0.55) * 2.8)) * Math.max(0.22, 1.15 - (zoomRatio - 1) * 0.35);
+    fx.fillStyle = css(DCOL[k], a);
+    fx.fillText((NAMES[d] || d).toUpperCase().split("").join(" "), pr[0], pr[1]);
+  });
+
+  if (zoomRatio > 1.75 && intro > 0.9) {
+    fx.font = `500 11px ${getComputedStyle(document.body).getPropertyValue("--sans")}`;
+    const a = Math.min(0.62, (zoomRatio - 1.75) * 0.45);
+    for (let i = 0; i < N; i++) {
+      if (KIND[i] !== 1) continue;
+      const pr = project3D(POS[i * 3], POS[i * 3 + 1], POS[i * 3 + 2]);
+      if (!pr || pr[0] < 80 || pr[0] > W - 80 || pr[1] < 90 || pr[1] > H - 120) continue;
+      fx.fillStyle = `rgba(225,236,255,${a})`;
+      fx.fillText(trunc(clean(DATA.titles[i]), 32), pr[0], pr[1] - 12);
+    }
+  }
+
+  // 6. Floating Read Cards with collision stacking & hairlines
+  const placed = [];
+  for (let j = cards.length - 1; j >= 0; j--) {
+    const c = cards[j];
+    const age = now - c.t0;
+    if (age > 6.8) { c.el.remove(); cards.splice(j, 1); continue; }
+    if (age > 5.8) c.el.style.opacity = "0";
+    const pr = project3D(POS[c.i * 3], POS[c.i * 3 + 1], POS[c.i * 3 + 2]);
+    if (!pr) { c.el.style.opacity = "0"; continue; }
+    const [x, y] = pr;
+    const w = c.el.offsetWidth, h = c.el.offsetHeight;
+    const left = Math.max(20, Math.min(x + 26, W - w - 24));
+    let bottom = Math.max(h + 95, Math.min(y - 36, H - 135));
+    for (const o of placed) {
+      if (left < o.left + o.w && o.left < left + w && bottom > o.bottom - o.h - 10 && bottom - h < o.bottom + 10) {
+        bottom = o.bottom - o.h - 10;
+      }
+    }
+    bottom = Math.max(h + 95, bottom);
+    placed.push({ left, bottom, w, h });
+    c.el.style.left = left + w / 2 + "px";
+    c.el.style.top = bottom + "px";
+    fx.globalCompositeOperation = "lighter";
+    fx.strokeStyle = css(c.col, 0.55 * Math.max(0, 1 - Math.max(0, age - 5.4)));
+    fx.lineWidth = 1;
+    fx.beginPath(); fx.moveTo(x + 3, y - 3); fx.lineTo(left + 12, bottom - 2); fx.stroke();
+    fx.globalCompositeOperation = "source-over";
+  }
+}
+
+function updateUI(dt) {
+  for (const k of ["hit", "peek", "read"]) {
+    const v = seen[k].size;
+    if (shown[k] !== v) {
+      shown[k] += (v - shown[k]) * Math.min(1, dt * 8);
+      if (Math.abs(v - shown[k]) < 0.5) shown[k] = v;
+      statEls[k].textContent = Math.round(shown[k]).toLocaleString();
+    }
+  }
+  if (player.duration > 0) {
+    const pct = Math.min(100, (player.time / player.duration) * 100);
+    $("scrubFill").style.width = pct + "%";
+    $("scrubKnob").style.left = pct + "%";
+    $("tTime").textContent = `${fmtTime(player.time)} / ${fmtTime(player.duration)}`;
+  }
+}
+
+function frame() {
+  const t = performance.now() / 1000;
+  const dt = Math.min(0.1, t - last);
+  last = t; now = t;
+  if (introStart < 0) introStart = t;
+  const intro = Math.min(1, (t - introStart) / INTRO);
+  if (intro > 0.5) document.body.classList.remove("intro");
+  stepTimeline(dt);
+  updateCamera(dt);
+  updateActivity();
+  drawGL(intro);
+  drawFX(intro);
+  updateUI(dt);
+  if (recorder && recorder.state === "recording") compositeRecordFrame();
+  requestAnimationFrame(frame);
+}
+
+window.nebula = { ingest, startDemo, reset: resetActivity, clear: clearGraph, seek: seekTimeline, toggleRecord, cam, tgt, ids: DATA.ids };
+requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>

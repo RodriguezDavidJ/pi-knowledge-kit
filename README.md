@@ -84,6 +84,31 @@ stops, run it again. `--only pi-server/af-pse` limits it to one manual.
 - For another model or an OpenAI-compatible service, including a local model,
   see `.env.example`.
 
+## Graph view (optional)
+
+![PI System Knowledge Graph](viz/preview.png)
+
+Double-click `viz\live.cmd` (or run `.\viz\live.ps1` on Windows / `sh viz/live.sh`
+on macOS or Linux; `setup.ps1 graph live` / `sh setup.sh graph live` also works).
+It opens the docs in your browser as a 3D graph of 43 manuals and some 7,300
+pages, and lights them up live as your coding agent works: a ping when a page
+turns up in a search, a golden ring when the agent skims frontmatter or a catalog
+summary, and a flare with synaptic edge pulses when it reads the page. It follows
+the local session logs Claude Code and Codex already keep on your computer.
+Nothing is installed and nothing is sent anywhere.
+
+- Press `S` to open the Studio dock (timeline scrubber, aspect-ratio crop, and
+  WebM export), `C` to clear the graph, feed and counters, `O` to toggle orbit,
+  `A` for autopilot focus, `D` for a demo story, or `/` to search pages.
+- `setup.ps1 graph replay` / `sh setup.sh graph replay` plays back your latest
+  agent session that read the docs. Add `--speed 2` or `--loop`, or pass a
+  session log path (`graph sessions` lists recent ones).
+- `setup.ps1 graph` / `sh setup.sh graph` writes a standalone `viz/graph.html`
+  that opens without a server.
+
+The built graph holds page titles and summaries, so keep it to yourself like the
+docs. Git ignores `viz/graph.html`.
+
 ## Update
 
 `setup.ps1 update` or `sh setup.sh update` asks the docs site when each manual was

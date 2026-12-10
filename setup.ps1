@@ -2,6 +2,7 @@
 #   powershell -ExecutionPolicy Bypass -File setup.ps1             capture what's missing, then link, catalog and check
 #   powershell -ExecutionPolicy Bypass -File setup.ps1 update      capture manuals re-published since (--all: everything)
 #   powershell -ExecutionPolicy Bypass -File setup.ps1 summaries   optional: add summaries with your own API key
+#   powershell -ExecutionPolicy Bypass -File setup.ps1 graph live  optional: watch your agent move through the docs
 # Uses Node 24.6+ if you have it. Otherwise downloads a private copy into
 # .runtime\ (nothing is installed; delete the folder to remove it).
 $ErrorActionPreference = 'Stop'

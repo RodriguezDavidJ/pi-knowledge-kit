@@ -3,6 +3,7 @@
 #   sh setup.sh              capture what's missing, then link, catalog and check
 #   sh setup.sh update       capture manuals re-published since (--all: everything)
 #   sh setup.sh summaries    optional: add summaries with your own API key
+#   sh setup.sh graph live   optional: watch your agent move through the docs
 # Uses Node 24.6+ if you have it. Otherwise downloads a private copy into
 # .runtime/ (nothing is installed; delete the folder to remove it).
 set -eu

@@ -5,6 +5,7 @@
 //              keeping summaries of unchanged pages (--all: every manual)
 //   summaries  write one-line summaries with your own API key (optional)
 //   verify     check links, tables and frontmatter
+//   graph      the corpus as a 3D graph you can watch your agent search (see viz/graph.mjs)
 //
 // Options for build/update: --only <alias,alias> (a few manuals, for testing),
 // --no-skill (don't install the agent skill).
@@ -276,6 +277,8 @@ function fail(msg) {
 
 if (command === "build" || command === "update") await build(command === "update");
 else if (command === "verify") process.exitCode = node("verify.mjs", corpus);
+else if (command === "graph")
+  process.exitCode = spawnSync(process.execPath, [join(repo, "viz", "graph.mjs"), ...args], { stdio: "inherit" }).status ?? 1;
 else if (command === "summaries") {
   const from = opt("--import"); // reuse summaries from another copy of the corpus
   if (from) {
@@ -289,4 +292,4 @@ else if (command === "summaries") {
     process.exitCode = node("summaries.mjs", corpus, ...args);
     if (!process.exitCode) await writeCatalogs(corpus);
   }
-} else fail(`Unknown command "${command}". Use: build, update, summaries or verify.`);
+} else fail(`Unknown command "${command}". Use: build, update, summaries, verify or graph.`);
