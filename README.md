@@ -2,6 +2,8 @@
 
 *An unofficial, local knowledge kit for the PI System docs.*
 
+![PI System Knowledge Graph close-up](viz/hero.png)
+
 Gives a coding agent (Claude Code, Codex and similar) a searchable local copy of
 the AVEVA PI System and CONNECT documentation, so it answers from the docs and
 cites them instead of guessing.
