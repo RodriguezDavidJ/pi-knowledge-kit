@@ -9,13 +9,24 @@ description: Official AVEVA PI System and CONNECT documentation plus the user's 
 
 Corpus root: `{{CORPUS}}`
 
-Read `README.md` at the corpus root first: layout, search method, links and
-frontmatter. Then answer from the topic files, reading only what the task needs.
+~7,300 doc pages, one topic per file. The docs are the authority; your own
+knowledge picks search terms, not answers.
 
-The corpus says what the docs say. For the live state of a PI System (current
-values, existing elements, real configuration), use whatever live tools you
-have, and combine both when a task needs meaning and state.
+**Search a catalog first, never the whole tree.** Each domain's `catalog.md`
+has one `path | title | summary` line per page. Grep it with the notes
+catalog, in the task's words: `grep -i weighted pi-server/catalog.md notes/catalog.md`.
+Domains: `pi-server/` (Data Archive, Asset Framework, analyses),
+`visualization/` (PI Vision, DataLink), `data-ingress/` (interfaces,
+connectors, adapters), `developer/` (PI Web API, OMF, AF SDK), `connect/`
+(CONNECT cloud). A recursive body search of the root floods with reference
+pages; don't.
 
-When something the docs don't cover gets confirmed (a live test worked, or the
-user says it did), offer to record it as a field note. `notes/index.md` gives
-the rules and format.
+On a miss: other words for the same thing; titles only
+(`grep -ril '^title:.*piartool' .`); list the feature's folder or the domain
+`index.md`; body search last, inside one bundle folder. `README.md` has link
+syntax and frontmatter, for when you need them.
+
+Cite the pages you used, and say when the docs are silent. If a page's
+`inbound` lists `notes/…`, read that note. For live system state, use live
+tools. When the user confirms something the docs don't cover, offer a field
+note (`notes/index.md`).
