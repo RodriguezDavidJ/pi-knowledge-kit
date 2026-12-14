@@ -88,9 +88,9 @@ stops, run it again. `--only pi-server/af-pse` limits it to one manual.
 
 ## Graph view (optional)
 
-Double-click `viz\live.cmd` (or run `.\viz\live.ps1` on Windows / `sh viz/live.sh`
-on macOS or Linux; `setup.ps1 graph live` / `sh setup.sh graph live` also works).
-It opens the docs in your browser as a 3D graph of 43 manuals and some 7,300
+Double-click `viz\live.cmd` on Windows (or run `viz\live.cmd` in a terminal /
+`./viz/live.sh` on macOS or Linux; `setup.ps1 graph live` / `sh setup.sh graph live`
+also works). It opens the docs in your browser as a 3D graph of 43 manuals and some 7,300
 pages, and lights them up live as your coding agent works: a ping when a page
 turns up in a search, a golden ring when the agent skims frontmatter or a catalog
 summary, and a flare with synaptic edge pulses when it reads the page. It follows

@@ -463,10 +463,12 @@ async function buildData() {
     pos3,
   };
   const manuals = g.list.filter((n) => n.kind === 1).length;
-  console.log(`Graph: ${g.list.length} pages, ${manuals} manuals, ${g.links.length / 2} links (${((Date.now() - t0) / 1000).toFixed(1)} s)`);
-  if (g.list.length < 50) {
-    console.log(`Note: only ${g.list.length} pages found in ${corpus}. Run setup first, or pass --corpus <path-to-pi-knowledge>.`);
+  if (manuals === 0 && !flag("--allow-empty")) {
+    console.error(`No captured manuals found in ${corpus}.`);
+    console.error("Run setup first (setup.ps1 on Windows, sh setup.sh on macOS/Linux), then launch the graph view again.");
+    process.exit(1);
   }
+  console.log(`Graph: ${g.list.length} pages, ${manuals} manuals, ${g.links.length / 2} links (${((Date.now() - t0) / 1000).toFixed(1)} s)`);
   return data;
 }
 
