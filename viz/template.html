@@ -73,12 +73,41 @@
     border: 1px solid rgba(110, 220, 255, 0.42);
     backdrop-filter: blur(18px); -webkit-backdrop-filter: blur(18px);
     box-shadow: 0 20px 56px rgba(0, 0, 0, 0.68), 0 0 46px rgba(90, 226, 255, 0.22), inset 0 1px 0 rgba(255, 255, 255, 0.14);
+    transition: border-color .4s ease, box-shadow .4s ease, background .4s ease;
   }
   #promptBox::before {
     content: ""; position: absolute; left: 0; right: 0; top: 0; height: 2px;
     background: linear-gradient(90deg, transparent, var(--cyan) 22%, #c6a8ff 52%, var(--gold) 82%, transparent);
-    opacity: 0.95;
+    opacity: 0.95; transition: background .4s ease;
   }
+  #promptBox.answering {
+    background: linear-gradient(180deg, rgba(9, 34, 34, 0.94), rgba(6, 18, 22, 0.95));
+    border-color: rgba(82, 247, 188, 0.62);
+    box-shadow: 0 20px 56px rgba(0, 0, 0, 0.72), 0 0 54px rgba(82, 247, 188, 0.26), inset 0 1px 0 rgba(82, 247, 188, 0.22);
+  }
+  #promptBox.answering::before {
+    background: linear-gradient(90deg, transparent, #52f7bc 25%, #9dffe0 50%, #52f7bc 75%, transparent);
+  }
+  #promptBox.answering #promptMeta,
+  #promptBox.answering #promptText { opacity: 0.08; filter: blur(3px); transition: opacity .35s ease, filter .35s ease; }
+  #promptMeta, #promptText { transition: opacity .35s ease, filter .35s ease; }
+  #answerOverlay {
+    position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px;
+    opacity: 0; transform: scale(0.96); pointer-events: none;
+    transition: opacity .38s ease, transform .4s cubic-bezier(.2,.9,.2,1);
+  }
+  #promptBox.answering #answerOverlay { opacity: 1; transform: scale(1); }
+  #answerOverlay .ans-title {
+    display: inline-flex; align-items: center; gap: 10px;
+    font: 700 20px/1.1 var(--sans); letter-spacing: .01em; color: #eafff7;
+    text-shadow: 0 0 22px rgba(82, 247, 188, 0.55);
+  }
+  #answerOverlay .ans-title i {
+    width: 9px; height: 9px; border-radius: 50%; background: #52f7bc;
+    box-shadow: 0 0 14px #52f7bc; animation: ansBeat 1.3s ease-in-out infinite;
+  }
+  @keyframes ansBeat { 0%,100% { transform: scale(1); opacity: 1; } 50% { transform: scale(1.45); opacity: 0.55; } }
+  #answerOverlay .ans-sub { font: 500 12.5px/1.2 var(--mono); letter-spacing: .08em; color: rgba(162, 247, 215, 0.9); }
   #promptBox.pulse { animation: promptPop .65s cubic-bezier(.2, .9, .2, 1); }
   @keyframes promptPop {
     0% { transform: scale(0.975); box-shadow: 0 20px 56px rgba(0,0,0,0.68), 0 0 70px rgba(90,226,255,0.5); }
@@ -260,6 +289,10 @@
       <span id="phaseBadge">STANDBY</span>
     </div>
     <div id="promptText"></div>
+    <div id="answerOverlay">
+      <div class="ans-title"><i></i>Synthesizing Answer</div>
+      <div class="ans-sub" id="answerSub"></div>
+    </div>
   </div>
 </div>
 
@@ -783,6 +816,8 @@ const shown = { hit: 0, peek: 0, read: 0 };
 const glowTouched = [];
 let now = performance.now() / 1000;
 let currentPrompt = "", currentPhase = "STANDBY", currentPhaseCls = "";
+let queryNum = 0, answerAt = -1, answerSub = "", promptPopAt = -1, lastAgent = "";
+const turnReads = new Set();
 const feedLog = []; // mirrored for video recorder HUD!
 
 function scheduleAt(delaySec, fn) {
@@ -834,6 +869,7 @@ function light(i, k, delay = 0) {
   res[i] = Math.max(res[i], p.res);
   resTier[i] = Math.max(resTier[i], p.rank);
   for (const s of ["hit", "peek", "read"]) if (PROFILE[s].rank <= p.rank) seen[s].add(i);
+  if (k === "read") turnReads.add(i);
 
   const x = POS[i * 3], y = POS[i * 3 + 1], z = POS[i * 3 + 2];
   const c = DCOL[DOM[i]];
@@ -860,6 +896,13 @@ function light(i, k, delay = 0) {
   }
 }
 
+function setAnswering(on, sub = "") {
+  answerAt = on ? now : -1;
+  answerSub = on ? sub : "";
+  $("promptBox").classList.toggle("answering", on);
+  if (on) $("answerSub").textContent = sub;
+}
+
 function setPrompt(text, phase, cls = "", who = null) {
   if (who) $("promptWho").textContent = who;
   if (text !== null && text !== undefined) {
@@ -868,6 +911,7 @@ function setPrompt(text, phase, cls = "", who = null) {
     $("promptText").textContent = text;
     $("promptWrap").classList.toggle("show", !!text);
     if (changed) {
+      promptPopAt = now;
       const box = $("promptBox");
       box.classList.remove("pulse");
       void box.offsetWidth;
@@ -884,22 +928,34 @@ function setPrompt(text, phase, cls = "", who = null) {
 }
 
 function ingest(e) {
-  if (e.agent) $("promptWho").textContent = `${e.agent.toUpperCase()} · AGENT QUERY`;
+  if (e.agent) lastAgent = e.agent.toUpperCase();
   if (e.type === "prompt" && e.prompt) {
-    setPrompt(e.prompt, "ORIENTING", "", e.agent ? `${e.agent.toUpperCase()} · AGENT QUERY` : "AGENT QUERY");
+    // Clear previous query's cards/arcs so each new query enters with a crisp visual beat
+    cards.forEach((c) => c.el.remove()); cards.length = 0;
+    arcs.length = 0; focusNode = -1;
+    turnReads.clear();
+    queryNum++;
+    setAnswering(false);
+    const who = lastAgent ? `${lastAgent} · QUERY ${queryNum}` : `AGENT QUERY ${queryNum}`;
+    setPrompt(e.prompt, "ORIENTING", "", who);
     addFeedRow("scan", "question", esc(trunc(e.prompt, 74)), "");
     return;
   }
   if (e.type === "answer") {
+    const cited = turnReads.size || seen.read.size;
+    const sub = cited ? `Grounded in ${cited} cited AVEVA doc${cited === 1 ? "" : "s"}` : "Grounded in local PI System docs";
     setPrompt(null, "SYNTHESIZING ANSWER", "answer");
-    addFeedRow("answer", "synthesized", e.preview ? esc(trunc(e.preview, 72)) : "Answer grounded in read docs", `${seen.read.size} cited`);
-    // Gentle celebratory shimmer across all read nodes and smooth camera pullback
-    for (const i of seen.read) {
+    setAnswering(true, sub);
+    addFeedRow("answer", "synthesized", e.preview ? esc(trunc(e.preview, 72)) : sub, `${cited} cited`);
+    // Gentle celebratory shimmer across read nodes and smooth camera pullback
+    const shimmerNodes = turnReads.size ? turnReads : seen.read;
+    for (const i of shimmerNodes) {
       rings.push({ x: POS[i * 3], y: POS[i * 3 + 1], z: POS[i * 3 + 2], t0: now + rnd() * 0.35, dur: 1.7, r0: 4, r1: 58, col: [0.32, 0.97, 0.74], w: 1.2, isPeek: false });
     }
     focusPts.length = 0; // let autopilot pull back smoothly to admire the lit constellation
     return;
   }
+  if (answerAt >= 0) setAnswering(false);
 
   const items = [];
   for (const it of e.items || []) { const i = idIndex.get(it.id); if (i !== undefined) items.push([i, it.k]); }
@@ -1014,6 +1070,7 @@ function resetActivity(keepPrompt = false, snapCounters = false) {
   actStart.fill(-1); actKind.fill(undefined); res.fill(0); resTier.fill(0);
   active.clear(); pending.length = rings.length = pulses.length = arcs.length = focusPts.length = scheduledFns.length = 0;
   for (const s of Object.values(seen)) s.clear();
+  turnReads.clear(); queryNum = 0; promptPopAt = -1; setAnswering(false);
   cards.forEach((c) => c.el.remove()); cards.length = 0;
   focusNode = -1; prevHover = -1; feedEl.innerHTML = ""; feedLog.length = 0;
   dyn.fill(0); eGlow.fill(0); glowTouched.length = 0; dynDirty = true;
@@ -1105,6 +1162,7 @@ function seekTimeline(targetSec) {
     if (recent) {
       ingest(e);
     } else {
+      if (e.type === "prompt") { queryNum++; turnReads.clear(); }
       for (const it of e.items || []) {
         const idx = idIndex.get(it.id);
         if (idx === undefined) continue;
@@ -1112,11 +1170,14 @@ function seekTimeline(targetSec) {
         res[idx] = Math.max(res[idx], PROFILE[it.k].res);
         resTier[idx] = Math.max(resTier[idx], rk);
         for (const s of ["hit", "peek", "read"]) if (PROFILE[s].rank <= rk) seen[s].add(idx);
-        if (it.k === "read") focusNode = idx;
+        if (it.k === "read") { focusNode = idx; turnReads.add(idx); }
       }
     }
   }
-  if (lastPrompt) setPrompt(lastPrompt, currentPhase === "STANDBY" ? "READING DOCS" : currentPhase, currentPhaseCls || "read");
+  if (lastPrompt) {
+    const who = lastAgent ? `${lastAgent} · QUERY ${Math.max(1, queryNum)}` : `AGENT QUERY ${Math.max(1, queryNum)}`;
+    setPrompt(lastPrompt, currentPhase === "STANDBY" ? "READING DOCS" : currentPhase, currentPhaseCls || "read", who);
+  }
   dynDirty = true;
 }
 
@@ -1322,114 +1383,366 @@ function drawRoundedRect(ctx, x, y, w, h, r) {
   ctx.closePath();
 }
 
-// Bake crisp HUD typography into the exported WebM frame so LinkedIn videos are turnkey!
+function wrapLines(ctx, text, maxW, maxLines) {
+  const words = String(text || "").split(/\s+/).filter(Boolean);
+  const lines = [];
+  let cur = "";
+  for (let i = 0; i < words.length; i++) {
+    const cand = cur ? `${cur} ${words[i]}` : words[i];
+    if (ctx.measureText(cand).width <= maxW || !cur) {
+      cur = cand;
+    } else {
+      lines.push(cur);
+      if (lines.length === maxLines - 1) {
+        let rest = words.slice(i).join(" ");
+        while (rest.length > 3 && ctx.measureText(rest + "…").width > maxW) rest = rest.slice(0, -1).trimEnd();
+        lines.push(rest === words.slice(i).join(" ") ? rest : rest + "…");
+        cur = "";
+        break;
+      }
+      cur = words[i];
+    }
+  }
+  if (cur && lines.length < maxLines) lines.push(cur);
+  return lines;
+}
+
+// Bake crisp, mobile-legible broadcast HUD into the exported WebM frame (tuned for 4:5 LinkedIn & wide formats).
 function compositeRecordFrame() {
   if (!recCtx || !recCanvas) return;
   const r = recRect;
   const sc = recCanvas.width / r.w;
+  const narrow = r.w < 860;
+  const u = Math.max(0.86, Math.min(1.24, r.w / (narrow ? 620 : 1120)));
+  const pad = Math.round((narrow ? 24 : 30) * u);
+  const fSans = '"Inter", "Segoe UI", system-ui, sans-serif';
+  const fMono = '"JetBrains Mono", "Cascadia Mono", Consolas, monospace';
+
   recCtx.setTransform(1, 0, 0, 1, 0, 0);
   recCtx.clearRect(0, 0, recCanvas.width, recCanvas.height);
   recCtx.drawImage(glc, r.x * DPR, r.y * DPR, r.w * DPR, r.h * DPR, 0, 0, recCanvas.width, recCanvas.height);
   recCtx.drawImage(fxc, r.x * DPR, r.y * DPR, r.w * DPR, r.h * DPR, 0, 0, recCanvas.width, recCanvas.height);
 
-  // Draw crisp broadcast HUD inside crop bounds
   recCtx.setTransform(sc, 0, 0, sc, 0, 0);
-  const pad = 26;
-  // Title top-left
-  recCtx.fillStyle = "rgba(154,169,202,0.85)";
-  recCtx.font = "600 10px monospace";
-  recCtx.fillText("PI-KNOWLEDGE-KIT", pad, pad + 10);
-  recCtx.fillStyle = "#ffffff";
-  recCtx.font = "600 24px system-ui, sans-serif";
-  recCtx.fillText("PI System Knowledge Graph", pad, pad + 38);
-  recCtx.fillStyle = "rgba(154,169,202,0.8)";
-  recCtx.font = "11px monospace";
-  recCtx.fillText(`${counts.pages.toLocaleString()} pages · ${counts.manuals} manuals · ${counts.links.toLocaleString()} cross-links`, pad, pad + 56);
 
-  // Prominent Hero Agent Query card
-  if (currentPrompt) {
-    const pw = Math.min(r.w - pad * 2, 660);
-    const px = r.w > 980 ? (r.w - pw) / 2 : pad;
-    const py = r.w > 980 ? pad - 2 : pad + 72;
-    const maxChars = Math.max(28, Math.floor((pw - 44) / 8.8));
-    const words = currentPrompt.split(" ");
-    const lines = [];
-    let cur = "";
-    for (const wd of words) {
-      if ((cur + " " + wd).trim().length <= maxChars) cur = (cur + " " + wd).trim();
-      else { if (cur) lines.push(cur); cur = wd; if (lines.length === 1) break; }
-    }
-    if (cur && lines.length < 2) lines.push(trunc(cur, maxChars));
-    const ph = lines.length > 1 ? 82 : 64;
-    drawRoundedRect(recCtx, px, py, pw, ph, 14);
-    recCtx.fillStyle = "rgba(11, 18, 40, 0.92)";
+  // Subtle top scrim so title & query card always pop over bright nodes
+  const topScrim = recCtx.createLinearGradient(0, 0, 0, Math.round((narrow ? 210 : 140) * u));
+  topScrim.addColorStop(0, "rgba(2,3,9,0.78)");
+  topScrim.addColorStop(1, "rgba(2,3,9,0)");
+  recCtx.fillStyle = topScrim;
+  recCtx.fillRect(0, 0, r.w, Math.round((narrow ? 210 : 140) * u));
+
+  // Header top-left (compact & high-contrast so mobile viewers read it effortlessly)
+  const titleSz = Math.round((narrow ? 28 : 27) * u);
+  const metaSz = Math.round((narrow ? 13.5 : 12.5) * u);
+  recCtx.textBaseline = "alphabetic";
+  recCtx.textAlign = "left";
+  if (!narrow) {
+    recCtx.fillStyle = "rgba(165,184,220,0.85)";
+    recCtx.font = `600 ${Math.round(11 * u)}px ${fMono}`;
+    recCtx.fillText("PI-KNOWLEDGE-KIT", pad, pad + Math.round(10 * u));
+  }
+  const titleY = narrow ? pad + Math.round(25 * u) : pad + Math.round(40 * u);
+  recCtx.font = `300 ${titleSz}px ${fSans}`;
+  recCtx.fillStyle = "#f1f5ff";
+  const tPrefix = "PI System ";
+  const tPrefixW = recCtx.measureText(tPrefix).width;
+  recCtx.fillText(tPrefix, pad, titleY);
+  recCtx.font = `700 ${titleSz}px ${fSans}`;
+  const tGrad = recCtx.createLinearGradient(pad + tPrefixW, titleY, pad + tPrefixW + Math.round(240 * u), titleY);
+  tGrad.addColorStop(0, "#7beaff");
+  tGrad.addColorStop(0.55, "#c6a8ff");
+  tGrad.addColorStop(1, "#ffcb57");
+  recCtx.fillStyle = tGrad;
+  recCtx.fillText("Knowledge Graph", pad + tPrefixW, titleY);
+  recCtx.fillStyle = "rgba(195,212,242,0.88)";
+  recCtx.font = `500 ${metaSz}px ${fMono}`;
+  const metaY = titleY + Math.round((narrow ? 22 : 20) * u);
+  recCtx.fillText(`${counts.pages.toLocaleString()} pages · ${counts.manuals} manuals · ${counts.links.toLocaleString()} cross-links`, pad, metaY);
+
+  // Prominent Hero Agent Query card + Centered "Synthesizing Answer" transition
+  let queryBottom = metaY + Math.round(14 * u);
+  if (currentPrompt || answerAt >= 0) {
+    const pw = narrow ? r.w - pad * 2 : Math.min(r.w - pad * 2 - 390, 680);
+    const px = narrow ? pad : Math.round((r.w - pw) / 2);
+    const py = narrow ? metaY + Math.round(16 * u) : pad - Math.round(2 * u);
+    const qFontSz = Math.round((narrow ? 20 : 18.5) * u);
+    const lineH = Math.round(qFontSz * 1.34);
+    const innerPad = Math.round(18 * u);
+
+    recCtx.font = `600 ${qFontSz}px ${fSans}`;
+    const chevW = recCtx.measureText("❯ ").width;
+    const lines = wrapLines(recCtx, currentPrompt, pw - innerPad * 2 - chevW - 4, narrow ? 3 : 2);
+    const ph = Math.max(Math.round(86 * u), Math.round(36 * u) + Math.max(1, lines.length) * lineH + Math.round(12 * u));
+    queryBottom = py + ph;
+
+    const ansBlend = answerAt >= 0 ? Math.min(1, (now - answerAt) / 0.35) : 0;
+    const popGlow = promptPopAt >= 0 ? Math.max(0, 1 - (now - promptPopAt) / 0.75) : 0;
+
+    // Card backdrop + border morph (cyan for active query -> luminous emerald for answer synthesis)
+    drawRoundedRect(recCtx, px, py, pw, ph, Math.round(15 * u));
+    recCtx.fillStyle = ansBlend > 0.01
+      ? `rgba(${Math.round(11 - 3 * ansBlend)}, ${Math.round(18 + 16 * ansBlend)}, ${Math.round(40 - 10 * ansBlend)}, 0.94)`
+      : "rgba(10, 17, 38, 0.93)";
     recCtx.fill();
-    recCtx.strokeStyle = "rgba(105, 220, 255, 0.55)";
-    recCtx.lineWidth = 1.4;
+
+    recCtx.save();
+    recCtx.shadowColor = ansBlend > 0.5 ? "rgba(82, 247, 188, 0.45)" : `rgba(90, 226, 255, ${0.28 + popGlow * 0.45})`;
+    recCtx.shadowBlur = Math.round((24 + popGlow * 28) * u);
+    recCtx.strokeStyle = ansBlend > 0.01
+      ? `rgba(${Math.round(105 - 23 * ansBlend)}, ${Math.round(220 + 27 * ansBlend)}, ${Math.round(255 - 67 * ansBlend)}, ${0.62 + 0.18 * ansBlend})`
+      : `rgba(110, 224, 255, ${0.58 + popGlow * 0.38})`;
+    recCtx.lineWidth = (1.6 + popGlow * 1.0) * u;
     recCtx.stroke();
-    recCtx.fillStyle = "#5ae2ff";
-    recCtx.font = "700 10px monospace";
-    recCtx.fillText($("promptWho").textContent || "AGENT QUERY", px + 18, py + 20);
-    recCtx.textAlign = "right";
-    recCtx.fillStyle = currentPhaseCls === "peek" ? "#ffcb57" : currentPhaseCls === "answer" ? "#52f7bc" : "#ffffff";
-    recCtx.fillText(currentPhase || "", px + pw - 18, py + 20);
-    recCtx.textAlign = "left";
-    recCtx.fillStyle = "#ffffff";
-    recCtx.font = "600 16px system-ui, sans-serif";
-    lines.forEach((ln, idx) => recCtx.fillText((idx === 0 ? "❯ " : "  ") + ln, px + 16, py + 44 + idx * 21));
+    recCtx.restore();
+
+    // Glowing top accent bar
+    const barGrad = recCtx.createLinearGradient(px, py, px + pw, py);
+    if (ansBlend > 0.5) {
+      barGrad.addColorStop(0, "rgba(82,247,188,0)");
+      barGrad.addColorStop(0.25, "rgba(82,247,188,0.95)");
+      barGrad.addColorStop(0.5, "#d8fff0");
+      barGrad.addColorStop(0.75, "rgba(82,247,188,0.95)");
+      barGrad.addColorStop(1, "rgba(82,247,188,0)");
+    } else {
+      barGrad.addColorStop(0, "rgba(90,226,255,0)");
+      barGrad.addColorStop(0.22, "#5ae2ff");
+      barGrad.addColorStop(0.52, "#c6a8ff");
+      barGrad.addColorStop(0.82, "#ffcb57");
+      barGrad.addColorStop(1, "rgba(255,203,87,0)");
+    }
+    recCtx.fillStyle = barGrad;
+    recCtx.fillRect(px + Math.round(14 * u), py, pw - Math.round(28 * u), Math.max(2, Math.round(2.5 * u)));
+
+    // Query content (dims smoothly behind centered Synthesizing Answer state)
+    const qAlpha = Math.max(0.06, 1 - ansBlend * 0.94);
+    if (qAlpha > 0.07) {
+      recCtx.save();
+      recCtx.globalAlpha = qAlpha;
+      const lblSz = Math.round((narrow ? 12 : 11.5) * u);
+      const headerY = py + Math.round(24 * u);
+      // Cyan indicator dot + label
+      recCtx.fillStyle = "#5ae2ff";
+      recCtx.beginPath();
+      recCtx.arc(px + innerPad + Math.round(4 * u), headerY - Math.round(4 * u), Math.round(4 * u), 0, Math.PI * 2);
+      recCtx.fill();
+      recCtx.font = `700 ${lblSz}px ${fMono}`;
+      recCtx.fillText($("promptWho").textContent || "AGENT QUERY", px + innerPad + Math.round(14 * u), headerY);
+
+      // Phase badge pill top-right
+      if (currentPhase) {
+        const badgeSz = Math.round((narrow ? 11.5 : 11) * u);
+        recCtx.font = `700 ${badgeSz}px ${fMono}`;
+        const bw = recCtx.measureText(currentPhase).width + Math.round(18 * u);
+        const bh = Math.round(22 * u);
+        const bx = px + pw - innerPad - bw;
+        const by = headerY - Math.round(15 * u);
+        const bCol = currentPhaseCls === "peek" ? "#ffcb57" : currentPhaseCls === "search" ? "#c4abff" : currentPhaseCls === "answer" ? "#52f7bc" : "#ffffff";
+        drawRoundedRect(recCtx, bx, by, bw, bh, bh / 2);
+        recCtx.fillStyle = currentPhaseCls === "peek" ? "rgba(255,203,87,0.18)" : currentPhaseCls === "search" ? "rgba(182,155,255,0.2)" : "rgba(255,255,255,0.16)";
+        recCtx.fill();
+        recCtx.strokeStyle = bCol;
+        recCtx.lineWidth = 1;
+        recCtx.stroke();
+        recCtx.fillStyle = bCol;
+        recCtx.textAlign = "center";
+        recCtx.fillText(currentPhase, bx + bw / 2, by + bh - Math.round(6.5 * u));
+        recCtx.textAlign = "left";
+      }
+
+      // Prompt text lines
+      recCtx.font = `600 ${qFontSz}px ${fSans}`;
+      lines.forEach((ln, idx) => {
+        const ly = py + Math.round(52 * u) + idx * lineH;
+        if (idx === 0) {
+          recCtx.fillStyle = "#5ae2ff";
+          recCtx.fillText("❯", px + innerPad, ly);
+        }
+        recCtx.fillStyle = "#ffffff";
+        recCtx.fillText(ln, px + innerPad + chevW, ly);
+      });
+      recCtx.restore();
+    }
+
+    // Centered emerald "Synthesizing Answer" visual separator between queries!
+    if (ansBlend > 0.02) {
+      recCtx.save();
+      recCtx.globalAlpha = ansBlend;
+      const cy = py + ph / 2;
+      const ansTitleSz = Math.round((narrow ? 23 : 21) * u);
+      const ansSubSz = Math.round((narrow ? 14 : 13) * u);
+      const label = "Synthesizing Answer";
+      recCtx.font = `700 ${ansTitleSz}px ${fSans}`;
+      const tw = recCtx.measureText(label).width;
+      const dotR = Math.round((4.8 + Math.sin(now * 5.2) * 1.4) * u);
+      const startX = px + (pw - (tw + Math.round(22 * u))) / 2;
+
+      recCtx.shadowColor = "rgba(82, 247, 188, 0.75)";
+      recCtx.shadowBlur = Math.round(18 * u);
+      recCtx.fillStyle = "#52f7bc";
+      recCtx.beginPath();
+      recCtx.arc(startX + dotR, cy - Math.round(10 * u), dotR, 0, Math.PI * 2);
+      recCtx.fill();
+
+      recCtx.textAlign = "left";
+      recCtx.fillStyle = "#ebfff8";
+      recCtx.fillText(label, startX + Math.round(20 * u), cy - Math.round(3 * u));
+
+      recCtx.shadowBlur = 0;
+      recCtx.textAlign = "center";
+      recCtx.fillStyle = "rgba(164, 248, 218, 0.92)";
+      recCtx.font = `500 ${ansSubSz}px ${fMono}`;
+      recCtx.fillText(answerSub || "Grounded in local PI System docs", px + pw / 2, cy + Math.round(21 * u));
+      recCtx.textAlign = "left";
+      recCtx.restore();
+    }
   }
 
-  // Bottom scrim + feed + counters
-  const grad = recCtx.createLinearGradient(0, r.h - 150, 0, r.h);
-  grad.addColorStop(0, "rgba(2,3,9,0)"); grad.addColorStop(1, "rgba(2,3,9,0.82)");
-  recCtx.fillStyle = grad; recCtx.fillRect(0, r.h - 150, r.w, 150);
+  // Bottom scrim + mobile-legible feed & counters (zero overlap in 4:5!)
+  const botScrimH = Math.round((narrow ? 195 : 165) * u);
+  const grad = recCtx.createLinearGradient(0, r.h - botScrimH, 0, r.h);
+  grad.addColorStop(0, "rgba(2,3,9,0)");
+  grad.addColorStop(0.45, "rgba(2,3,9,0.72)");
+  grad.addColorStop(1, "rgba(2,3,9,0.92)");
+  recCtx.fillStyle = grad;
+  recCtx.fillRect(0, r.h - botScrimH, r.w, botScrimH);
 
-  const showFeed = feedLog.slice(-4);
-  showFeed.forEach((row, idx) => {
-    const y = r.h - pad - (showFeed.length - 1 - idx) * 20;
-    const a = 0.4 + 0.6 * ((idx + 1) / showFeed.length);
-    recCtx.fillStyle = row.cls === "read" ? `rgba(255,255,255,${a})` : row.cls === "peek" ? `rgba(255,203,87,${a})` : row.cls === "answer" ? `rgba(82,247,188,${a})` : `rgba(182,155,255,${a})`;
-    recCtx.font = "600 9.5px monospace";
-    recCtx.fillText(row.k.toUpperCase(), pad, y);
-    recCtx.fillStyle = `rgba(241,245,255,${a})`;
-    recCtx.font = "12px system-ui, sans-serif";
-    recCtx.fillText(trunc(row.text, 52), pad + 88, y);
-  });
+  const numSz = Math.round((narrow ? 32 : 30) * u);
+  const lblSz = Math.round((narrow ? 11.5 : 11) * u);
+  const feedTagSz = Math.round((narrow ? 12 : 11.5) * u);
+  const feedTxtSz = Math.round((narrow ? 14.5 : 14) * u);
+  let bottomBandTop = r.h - Math.round((narrow ? 142 : 112) * u);
 
-  // Counters bottom-right
-  const stats = [
-    [String(seen.read.size), "READ", "#ffffff"],
-    [String(seen.peek.size), "FRONTMATTER", "#ffcb57"],
-    [String(seen.hit.size), "HITS", "#b69bff"],
-  ];
-  recCtx.textAlign = "right";
-  stats.forEach(([val, lbl, col], idx) => {
-    const sx = r.w - pad - idx * 96;
-    recCtx.fillStyle = col;
-    recCtx.font = "300 24px system-ui, sans-serif";
-    recCtx.fillText(val, sx, r.h - pad - 14);
-    recCtx.fillStyle = "rgba(154,169,202,0.8)";
-    recCtx.font = "600 9px monospace";
-    recCtx.fillText(lbl, sx, r.h - pad);
-  });
-  recCtx.textAlign = "left";
+  if (narrow) {
+    // 4:5 / 1:1 stacked bottom layout: 2 crisp feed rows above a clean 3-column counter bar
+    const statsY = r.h - pad;
+    const cols = [
+      [String(seen.hit.size), "SEARCH HITS", "#c0a8ff", pad + (r.w - pad * 2) * 0.16],
+      [String(seen.peek.size), "FRONTMATTER", "#ffcb57", pad + (r.w - pad * 2) * 0.50],
+      [String(seen.read.size), "PAGES READ", "#ffffff", pad + (r.w - pad * 2) * 0.84],
+    ];
+    recCtx.textAlign = "center";
+    for (const [val, lbl, col, cx] of cols) {
+      recCtx.fillStyle = col;
+      recCtx.font = `400 ${numSz}px ${fSans}`;
+      recCtx.fillText(val, cx, statsY - Math.round(18 * u));
+      recCtx.fillStyle = "rgba(182,198,230,0.9)";
+      recCtx.font = `700 ${lblSz}px ${fMono}`;
+      recCtx.fillText(lbl, cx, statsY);
+    }
+    recCtx.textAlign = "left";
 
-  // Floating cards mirrored onto recording canvas
-  for (const c of cards) {
+    const divY = statsY - Math.round(58 * u);
+    recCtx.strokeStyle = "rgba(165, 195, 255, 0.18)";
+    recCtx.lineWidth = 1;
+    recCtx.beginPath();
+    recCtx.moveTo(pad, divY);
+    recCtx.lineTo(r.w - pad, divY);
+    recCtx.stroke();
+
+    const showFeed = feedLog.slice(-2);
+    const rowStep = Math.round(24 * u);
+    const tagW = Math.round(108 * u);
+    bottomBandTop = divY - Math.round(14 * u) - showFeed.length * rowStep;
+    showFeed.forEach((row, idx) => {
+      const y = divY - Math.round(14 * u) - (showFeed.length - 1 - idx) * rowStep;
+      const a = 0.55 + 0.45 * ((idx + 1) / showFeed.length);
+      recCtx.fillStyle = row.cls === "read" ? `rgba(255,255,255,${a})` : row.cls === "peek" ? `rgba(255,203,87,${a})` : row.cls === "answer" ? `rgba(82,247,188,${a})` : `rgba(196,171,255,${a})`;
+      recCtx.font = `700 ${feedTagSz}px ${fMono}`;
+      recCtx.fillText(row.k.toUpperCase(), pad, y);
+      recCtx.fillStyle = `rgba(244,248,255,${a})`;
+      recCtx.font = `500 ${feedTxtSz}px ${fSans}`;
+      let txt = row.text;
+      const maxTxtW = r.w - pad * 2 - tagW;
+      while (txt.length > 4 && recCtx.measureText(txt).width > maxTxtW) txt = txt.slice(0, -2) + "…";
+      recCtx.fillText(txt, pad + tagW, y);
+    });
+  } else {
+    // Wide 16:9 / Full layout: feed bottom-left, bold counters bottom-right
+    const showFeed = feedLog.slice(-3);
+    const rowStep = Math.round(23 * u);
+    const tagW = Math.round(106 * u);
+    bottomBandTop = r.h - pad - showFeed.length * rowStep - Math.round(16 * u);
+    showFeed.forEach((row, idx) => {
+      const y = r.h - pad - (showFeed.length - 1 - idx) * rowStep;
+      const a = 0.5 + 0.5 * ((idx + 1) / showFeed.length);
+      recCtx.fillStyle = row.cls === "read" ? `rgba(255,255,255,${a})` : row.cls === "peek" ? `rgba(255,203,87,${a})` : row.cls === "answer" ? `rgba(82,247,188,${a})` : `rgba(196,171,255,${a})`;
+      recCtx.font = `700 ${feedTagSz}px ${fMono}`;
+      recCtx.fillText(row.k.toUpperCase(), pad, y);
+      recCtx.fillStyle = `rgba(244,248,255,${a})`;
+      recCtx.font = `500 ${feedTxtSz}px ${fSans}`;
+      recCtx.fillText(trunc(row.text, 54), pad + tagW, y);
+    });
+
+    const stats = [
+      [String(seen.read.size), "PAGES READ", "#ffffff"],
+      [String(seen.peek.size), "FRONTMATTER", "#ffcb57"],
+      [String(seen.hit.size), "SEARCH HITS", "#c0a8ff"],
+    ];
+    recCtx.textAlign = "right";
+    stats.forEach(([val, lbl, col], idx) => {
+      const sx = r.w - pad - idx * Math.round(122 * u);
+      recCtx.fillStyle = col;
+      recCtx.font = `400 ${numSz}px ${fSans}`;
+      recCtx.fillText(val, sx, r.h - pad - Math.round(18 * u));
+      recCtx.fillStyle = "rgba(182,198,230,0.88)";
+      recCtx.font = `700 ${lblSz}px ${fMono}`;
+      recCtx.fillText(lbl, sx, r.h - pad);
+    });
+    recCtx.textAlign = "left";
+  }
+
+  // Floating Read Cards mirrored onto recording canvas (larger text, collision-stacked, never overlapping top/bottom HUD!)
+  const maxRecCards = narrow ? 2 : 3;
+  const placed = [];
+  const cardManSz = Math.round((narrow ? 11 : 10.5) * u);
+  const cardTitSz = Math.round((narrow ? 15 : 14) * u);
+  const ch = Math.round((narrow ? 56 : 52) * u);
+  const safeTop = queryBottom + Math.round(14 * u);
+  const safeBot = bottomBandTop - ch - Math.round(12 * u);
+
+  for (const c of cards.slice(-maxRecCards)) {
     const pr = project3D(POS[c.i * 3], POS[c.i * 3 + 1], POS[c.i * 3 + 2]);
     if (!pr) continue;
     const cx = pr[0] - r.x, cy = pr[1] - r.y;
     if (cx < 0 || cx > r.w || cy < 0 || cy > r.h) continue;
-    const cw = Math.min(280, Math.max(170, c.title.length * 7.2 + 28)), ch = 46;
-    const lx = Math.max(pad, Math.min(cx + 18, r.w - cw - pad));
-    const ly = Math.max(pad + 60, Math.min(cy - 58, r.h - ch - 90));
-    drawRoundedRect(recCtx, lx, ly, cw, ch, 9);
-    recCtx.fillStyle = "rgba(11, 17, 36, 0.88)"; recCtx.fill();
-    recCtx.strokeStyle = css(c.col, 0.55); recCtx.lineWidth = 1; recCtx.stroke();
-    recCtx.fillStyle = css(c.col, 0.95); recCtx.font = "600 8.5px monospace";
-    recCtx.fillText(trunc(c.manual.toUpperCase(), 34), lx + 10, ly + 15);
-    recCtx.fillStyle = "#ffffff"; recCtx.font = "600 12px system-ui, sans-serif";
-    recCtx.fillText(trunc(c.title, 36), lx + 10, ly + 33);
+
+    recCtx.font = `600 ${cardTitSz}px ${fSans}`;
+    const tit = trunc(c.title, narrow ? 40 : 44);
+    const man = trunc(c.manual.toUpperCase(), narrow ? 34 : 38);
+    const cw = Math.min(r.w - pad * 2, Math.max(Math.round(220 * u), recCtx.measureText(tit).width + Math.round(28 * u)));
+    const lx = Math.max(pad, Math.min(cx + Math.round(18 * u), r.w - cw - pad));
+    let ly = Math.max(safeTop, Math.min(cy - ch - Math.round(16 * u), safeBot));
+
+    for (const o of placed) {
+      if (lx < o.x + o.w + 8 && o.x < lx + cw + 8 && ly < o.y + o.h + 10 && o.y < ly + ch + 10) {
+        ly = o.y - ch - Math.round(10 * u);
+      }
+    }
+    ly = Math.max(safeTop, Math.min(ly, safeBot));
+    placed.push({ x: lx, y: ly, w: cw, h: ch });
+
+    // Subtle hairline connecting lit node to floating card
+    recCtx.strokeStyle = css(c.col, 0.55);
+    recCtx.lineWidth = 1.2;
+    recCtx.beginPath();
+    recCtx.moveTo(cx, cy);
+    recCtx.lineTo(lx + Math.round(14 * u), ly + ch);
+    recCtx.stroke();
+
+    drawRoundedRect(recCtx, lx, ly, cw, ch, Math.round(10 * u));
+    recCtx.fillStyle = "rgba(9, 15, 34, 0.92)";
+    recCtx.fill();
+    recCtx.strokeStyle = css(c.col, 0.65);
+    recCtx.lineWidth = 1.2;
+    recCtx.stroke();
+
+    recCtx.fillStyle = css(c.col, 0.98);
+    recCtx.font = `700 ${cardManSz}px ${fMono}`;
+    recCtx.fillText(man, lx + Math.round(12 * u), ly + Math.round(19 * u));
+    recCtx.fillStyle = "#ffffff";
+    recCtx.font = `600 ${cardTitSz}px ${fSans}`;
+    recCtx.fillText(tit, lx + Math.round(12 * u), ly + Math.round(40 * u));
   }
 }
 
@@ -2015,7 +2328,22 @@ function frame() {
   requestAnimationFrame(frame);
 }
 
-window.nebula = { ingest, startDemo, reset: resetActivity, clear: clearGraph, seek: seekTimeline, toggleRecord, cam, tgt, ids: DATA.ids };
+window.nebula = {
+  ingest, startDemo, reset: resetActivity, clear: clearGraph, seek: seekTimeline, toggleRecord, cam, tgt, ids: DATA.ids,
+  previewRecordFrame(mode = "4:5") {
+    cropMode = mode;
+    recRect = getCropRect();
+    const outScale = Math.min(2, window.devicePixelRatio || 1);
+    recCanvas = document.createElement("canvas");
+    recCanvas.width = Math.round(recRect.w * outScale);
+    recCanvas.height = Math.round(recRect.h * outScale);
+    recCtx = recCanvas.getContext("2d");
+    compositeRecordFrame();
+    const url = recCanvas.toDataURL("image/png");
+    recCanvas = null; recCtx = null;
+    return url;
+  },
+};
 requestAnimationFrame(frame);
 })();
 </script>

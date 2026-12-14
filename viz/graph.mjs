@@ -98,22 +98,22 @@ function frontmatter(text) {
   return fm;
 }
 
-function head(file) {
-  const fd = fs.openSync(file, "r");
+async function headAsync(file) {
+  const fh = await fs.promises.open(file, "r");
   try {
-    const buf = Buffer.alloc(16384);
-    const n = fs.readSync(fd, buf, 0, buf.length, 0);
-    const text = buf.toString("utf8", 0, n);
-    return n < buf.length || /\n---\r?\n/.test(text.slice(3)) ? text : fs.readFileSync(file, "utf8");
+    const buf = Buffer.allocUnsafe(4096);
+    const { bytesRead } = await fh.read(buf, 0, buf.length, 0);
+    const text = buf.toString("utf8", 0, bytesRead);
+    return bytesRead < buf.length || /\n---\r?\n/.test(text.slice(3)) ? text : await fs.promises.readFile(file, "utf8");
   } finally {
-    fs.closeSync(fd);
+    await fh.close();
   }
 }
 
 const heading = (text) => text.match(/^#\s+(.+)$/m)?.[1].trim();
 const titleCase = (s) => s.replace(/-/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
 
-function readCorpus() {
+async function readCorpus() {
   if (!fs.existsSync(path.join(corpus, "README.md"))) throw new Error(`No corpus at ${corpus}. Run setup first or pass --corpus <dir>.`);
   const nodes = new Map();
   const slugs = new Map();
@@ -125,18 +125,48 @@ function readCorpus() {
   } catch {}
   const fresh = {};
 
-  for (const file of walk(corpus)) {
+  const files = walk(corpus);
+  const candidates = [];
+  for (const file of files) {
     const rel = path.relative(corpus, file).split(path.sep);
-    const id = rel.join("/");
     if (rel.length < 2 || rel[rel.length - 1] === "catalog.md") continue;
+    candidates.push({ file, rel, id: rel.join("/") });
+  }
+
+  const misses = [];
+  for (const item of candidates) {
+    const mtime = fs.statSync(item.file).mtimeMs;
+    item.mtime = mtime;
+    item.text = cache[item.id]?.[0] === mtime ? cache[item.id][1] : null;
+    if (item.text === null) misses.push(item);
+  }
+
+  if (misses.length > 0) {
+    const total = misses.length;
+    const showProgress = total > 200;
+    let done = 0;
+    let next = 0;
+    const workers = Math.min(64, total);
+    if (showProgress) process.stdout.write(`Indexing ${total.toLocaleString()} pages (first run, cached after)... 0%`);
+    await Promise.all(
+      Array.from({ length: workers }, async () => {
+        while (next < total) {
+          const item = misses[next++];
+          const full = await headAsync(item.file);
+          const h = heading(full);
+          item.text = (full.match(/^---\r?\n[\s\S]*?\n---/)?.[0] ?? "") + (h ? `\n# ${h}\n` : "");
+          done++;
+          if (showProgress && (done % 400 === 0 || done === total)) {
+            process.stdout.write(`\rIndexing ${total.toLocaleString()} pages (first run, cached after)... ${Math.round((done / total) * 100)}%`);
+          }
+        }
+      }),
+    );
+    if (showProgress) process.stdout.write("\r" + " ".repeat(72) + "\r");
+  }
+
+  for (const { rel, id, mtime, text } of candidates) {
     const domain = rel[0];
-    const mtime = fs.statSync(file).mtimeMs;
-    let text = cache[id]?.[0] === mtime ? cache[id][1] : null;
-    if (text === null) {
-      const full = head(file);
-      const h = heading(full);
-      text = (full.match(/^---\r?\n[\s\S]*?\n---/)?.[0] ?? "") + (h ? `\n# ${h}\n` : "");
-    }
     fresh[id] = [mtime, text];
     const isIndex = rel[rel.length - 1] === "index.md";
     if (rel.length === 2 && isIndex) {
@@ -414,9 +444,9 @@ function layout3D({ list, parent, links }) {
   return out;
 }
 
-function buildData() {
+async function buildData() {
   const t0 = Date.now();
-  const g = readCorpus();
+  const g = await readCorpus();
   const pos3 = layout3D(g);
   const domains = DOMAIN_ORDER.filter((d) => g.list.some((n) => n.domain === d)).concat(
     [...new Set(g.list.map((n) => n.domain))].filter((d) => !DOMAIN_ORDER.includes(d)),
@@ -492,7 +522,7 @@ function serve(page, mode, { onClient, replayPayload } = {}) {
 
 // ---- commands -------------------------------------------------------------------
 
-const data = buildData();
+const data = await buildData();
 const index = createIndex(data.ids);
 
 if (command === "sessions") {

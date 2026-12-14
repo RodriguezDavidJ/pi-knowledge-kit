@@ -2,7 +2,7 @@
 
 *An unofficial, local knowledge kit for the PI System docs.*
 
-![PI System Knowledge Graph close-up](viz/hero.png)
+![PI System Knowledge Graph](.github/hero.jpg)
 
 Gives a coding agent (Claude Code, Codex and similar) a searchable local copy of
 the AVEVA PI System and CONNECT documentation, so it answers from the docs and
@@ -87,8 +87,6 @@ stops, run it again. `--only pi-server/af-pse` limits it to one manual.
   see `.env.example`.
 
 ## Graph view (optional)
-
-![PI System Knowledge Graph](viz/preview.png)
 
 Double-click `viz\live.cmd` (or run `.\viz\live.ps1` on Windows / `sh viz/live.sh`
 on macOS or Linux; `setup.ps1 graph live` / `sh setup.sh graph live` also works).
