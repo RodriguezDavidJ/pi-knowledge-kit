@@ -187,7 +187,8 @@ async function callAnthropic(content, model) {
   if (!/haiku-4-5|sonnet-4-5/.test(model)) body.output_config = { effort: "low" };
   // Always the real API: an ANTHROPIC_BASE_URL set by some other tool must not
   // receive the key typed in here.
-  const j = await post("https://api.anthropic.com/v1/messages", { "x-api-key": process.env.ANTHROPIC_API_KEY, "anthropic-version": "2023-06-01" }, body);
+  const j = await post(`${process.env.PI_SUMMARIES_ANTHROPIC_API ?? "https://api.anthropic.com"}/v1/messages`, // override is for tests
+    { "x-api-key": process.env.ANTHROPIC_API_KEY, "anthropic-version": "2023-06-01" }, body);
   if (j.stop_reason === "refusal") throw new Error("the model declined this batch");
   return (j.content ?? []).filter((b) => b.type === "text").map((b) => b.text).join("");
 }

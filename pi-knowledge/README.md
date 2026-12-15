@@ -1,6 +1,6 @@
 # PI System & CONNECT Knowledge
 
-Official AVEVA PI System and CONNECT documentation as a markdown tree, plus
+AVEVA's PI System and CONNECT documentation, captured locally as a markdown tree, plus
 the user's own field notes, if any. Whatever the task (answering a question, working on a live
 system, generating AF or display structures), find the topic that documents
 the exact feature before acting. The docs are the authority. Prior product

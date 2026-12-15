@@ -24,7 +24,7 @@ import { resolveCrosslinks } from "./crosslinks.mjs";
 import { addBacklinks } from "./backlinks.mjs";
 import { writeCatalogs } from "./catalog.mjs";
 import { splitFrontmatter } from "./summaries.mjs";
-import { API, NotFoundError, RobotsError, checkRobots, getJSON } from "./http.mjs";
+import { API, NotFoundError, RobotsError, checkRobots, getJSONPatiently, patiently, refused } from "./http.mjs";
 
 const tools = dirname(fileURLToPath(import.meta.url));
 const repo = resolve(tools, "..");
@@ -133,6 +133,11 @@ async function capture(b) {
 const UNREACHABLE =
   "\nStopped: the docs site can't be reached. Check the connection, then run setup again; it continues where it stopped.\n" +
   "Behind a company proxy? Set HTTPS_PROXY (for example http://proxy.example.com:8080) and run setup again.";
+const REFUSED =
+  "\nStopped: the docs site is refusing requests from setup, so it stopped rather than keep asking. What you already have is kept.\n" +
+  "Try again in a few hours; setup continues where it stopped. If it keeps happening, please open an issue on GitHub.";
+const stopped = (e) => (e instanceof RobotsError ? robotsMessage(e) : `  ! ${e.message}${refused(e) ? REFUSED : UNREACHABLE}`);
+const robotsOK = () => checkRobots().catch((e) => patiently(checkRobots, e));
 
 // Manuals published on or after the day they were captured. One small request
 // each; no date, or no record of the manual, counts as published.
@@ -141,7 +146,7 @@ async function republished(bundles) {
   for (const b of bundles) {
     const m = await readJSON(join(maps, `${b.id}.json`), null);
     if (!m) continue; // not captured yet: build captures it anyway
-    const meta = await getJSON(`${API}/api/bundle/${b.id}`).catch((e) => {
+    const meta = await getJSONPatiently(`${API}/api/bundle/${b.id}`).catch((e) => {
       if (e instanceof NotFoundError) return null;
       throw e;
     });
@@ -165,12 +170,12 @@ async function build(update) {
   if (update && flag("--all")) owed = new Set([...owed, ...bundles.map((b) => b.id)]);
   else if (update && !owed.size) {
     try {
-      await checkRobots();
+      await robotsOK();
       console.log("Checking which manuals have been re-published ...");
       owed = new Set(await republished(bundles));
       checked = true;
     } catch (e) {
-      return fail(e instanceof RobotsError ? robotsMessage(e) : `  ! ${e.message}${UNREACHABLE}`);
+      return fail(stopped(e));
     }
   }
   const todo = [];
@@ -188,18 +193,18 @@ async function build(update) {
   );
   if (todo.length) {
     try {
-      await checkRobots();
+      await robotsOK();
     } catch (e) {
-      return fail(e instanceof RobotsError ? robotsMessage(e) : `  ! ${e.message}${UNREACHABLE}`);
+      return fail(stopped(e));
     }
   }
   const problems = [];
-  let network = false;
+  let stop = null; // UNREACHABLE or REFUSED
   for (const [i, b] of todo.entries()) {
     console.log(`\n[${i + 1}/${todo.length}] ${b.title}`);
     const r = await capture(b);
-    if (r.status === 2) {
-      network = true;
+    if (r.status === 2 || r.status === 3) {
+      stop = r.status === 3 ? REFUSED : UNREACHABLE;
       break;
     }
     if (r.status !== 0) {
@@ -222,7 +227,7 @@ async function build(update) {
       console.log("The corpus is usable, but the check above found problems. A docs change may need a converter fix.");
     await warnLongPaths();
   }
-  if (network) return fail(UNREACHABLE);
+  if (stop) return fail(stop);
   if (!flag("--no-skill")) await installSkill();
   if (problems.length) return fail(`\nIncomplete:\n  ${problems.join("\n  ")}\nRun setup again to retry these.`);
   console.log(`\nDone. Corpus: ${corpus}`);

@@ -52,6 +52,31 @@ async function get(url, accept, read) {
 
 export const getJSON = (url) => get(url, "application/json", (r) => r.json());
 
+// When the site itself is failing (no answer, 5xx, 429 after its Retry-After),
+// wait and try again a few times before giving up: 1, 5 and 15 minutes. A 403
+// is a refusal, not an outage, so it is not waited out.
+const COOLDOWNS_MS = (process.env.PI_DOCS_COOLDOWN_MS ?? "60000,300000,900000").split(",").map(Number); // override is for tests
+export const refused = (e) => e?.status === 403 || e?.status === 429;
+const transient = (e) => !(e instanceof NotFoundError || e instanceof RobotsError) && (!e?.status || e.status === 408 || e.status === 429 || e.status >= 500);
+const forHumans = (ms) => (ms >= 60_000 ? `${ms / 60_000} minute${ms === 60_000 ? "" : "s"}` : `${ms / 1000} s`);
+
+export async function patiently(fn, first) {
+  let e = first;
+  for (const [i, ms] of COOLDOWNS_MS.entries()) {
+    if (!transient(e)) throw e;
+    console.error(`  The docs site is failing (${e.status ? `HTTP ${e.status}` : "no usable answer"}). Waiting ${forHumans(ms)}, then trying again (${i + 1} of ${COOLDOWNS_MS.length}) ...`);
+    await sleep(ms);
+    try {
+      return await fn();
+    } catch (err) {
+      e = err;
+    }
+  }
+  throw e;
+}
+
+export const getJSONPatiently = (url) => getJSON(url).catch((e) => patiently(() => getJSON(url), e));
+
 // Throws RobotsError if robots.txt disallows the API for us. Longest matching
 // rule wins, Allow on a tie (RFC 9309). No robots.txt (any 4xx) means no rules.
 export async function checkRobots(path = "/api/bundle/") {

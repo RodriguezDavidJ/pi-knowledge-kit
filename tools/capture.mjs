@@ -20,7 +20,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import TurndownService from "turndown";
 import { tables } from "turndown-plugin-gfm";
-import { API, NotFoundError, getJSON } from "./http.mjs";
+import { API, NotFoundError, getJSON, getJSONPatiently, patiently, refused } from "./http.mjs";
 
 // ---- args ---------------------------------------------------------------
 const args = process.argv.slice(2);
@@ -64,10 +64,12 @@ const kebab = (title) =>
     .replace(/^-+|-+$/g, "");
 
 // A page that still fails after retries is stubbed and listed in the map's
-// failedPages, so the next setup run retries the manual. Several in a row means
-// the site is unreachable: exit 2 and write nothing more.
+// failedPages, so the next setup run retries the manual. Three in a row means
+// the site, not the page: wait for it to recover (http.mjs patiently), and if it
+// doesn't, exit 2 (unreachable) or 3 (refusing us) and write nothing more.
 const failedPages = [];
 let failStreak = 0;
+const giveUp = (e) => process.exit(refused(e) ? 3 : 2);
 async function getPage(url, id) {
   try {
     const page = await getJSON(url);
@@ -76,8 +78,18 @@ async function getPage(url, id) {
   } catch (e) {
     if (e instanceof NotFoundError) throw e;
     console.error(`  ! ${e.message}`);
+    if (++failStreak >= 3) {
+      try {
+        const page = await patiently(() => getJSON(url), e);
+        failStreak = 0;
+        return page;
+      } catch (last) {
+        if (last instanceof NotFoundError) throw last;
+        if (last !== e) console.error(`  ! ${last.message}`);
+        giveUp(last);
+      }
+    }
     if (!failedPages.includes(id)) failedPages.push(id);
-    if (++failStreak >= 3) process.exit(2);
     throw e;
   }
 }
@@ -176,9 +188,10 @@ function subtree(entries, id) {
 }
 
 // ---- main ---------------------------------------------------------------
-const toc = await getJSON(`${API}/api/bundle/${bundleId}/toc?language=enus`).catch((e) => {
+const toc = await getJSONPatiently(`${API}/api/bundle/${bundleId}/toc?language=enus`).catch((e) => {
   console.error(`  ! table of contents: ${e.message}`);
-  process.exit(e instanceof NotFoundError ? 1 : 2);
+  if (e instanceof NotFoundError) process.exit(1);
+  giveUp(e);
 });
 let roots = toc;
 if (subtreeRoot) {

@@ -24,7 +24,8 @@ built; offer to set it up.
    `sh setup.sh` on macOS and Linux. It needs network access to
    docs-be.aveva.com, and to nodejs.org if Node 24.6+ isn't installed. It takes
    about 30 minutes; tell the user that, and report its `[n/43]` progress lines
-   when asked.
+   when asked. If it prints `Waiting ... then trying again`, the docs site is
+   having trouble: leave it running, it waits up to about 20 minutes.
 3. **If it stops,** show the user its message. For network or proxy problems,
    follow the message and "Company networks" in `README.md`. Otherwise run it
    again; it continues where it stopped.

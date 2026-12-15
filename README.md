@@ -69,7 +69,7 @@ tells them what to do.
 
 Every page can carry a one-sentence summary. Without them your agent can search
 page titles and full text, but not a short description of each page, so it finds
-things less reliably: "average" matches 17 PI Server catalog lines with
+things less reliably: "average" matches 18 PI Server catalog lines with
 summaries and none without. They aren't included here because they are derived
 from AVEVA's text, but you can generate your own.
 
@@ -117,7 +117,9 @@ Add `--all` to capture everything again. Pages whose text hasn't changed keep
 their summaries.
 
 Setup fetches one page at a time with a short pause between pages, and stops if
-the site's robots.txt no longer allows it.
+the site's robots.txt no longer allows it. If the site stops answering or asks
+it to slow down, setup waits (up to about 20 minutes in all) and then stops
+rather than keep asking; run it again later.
 
 ## Field notes
 

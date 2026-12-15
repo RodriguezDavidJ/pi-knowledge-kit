@@ -1,6 +1,6 @@
 ---
 name: pi-knowledge
-description: Official AVEVA PI System and CONNECT documentation plus the user's own field notes, searchable locally. Use for ANY question or task involving PI System products — Data Archive (PI points/tags, archives, piconfig, backups, buffering, collectives), Asset Framework (elements, attributes, templates, data references, substitution parameters, event frames, analyses, backfilling, notifications), PI Vision, DataLink, PI Web API, interfaces, connectors, adapters, CONNECT data services, licensing, installation, troubleshooting — before answering from memory, even when the question seems simple. Also use alongside live PI System tools when a task needs what a feature means or how it is configured.
+description: AVEVA PI System and CONNECT documentation plus the user's own field notes, captured and searchable locally. Use for ANY question or task involving PI System products — Data Archive (PI points/tags, archives, piconfig, backups, buffering, collectives), Asset Framework (elements, attributes, templates, data references, substitution parameters, event frames, analyses, backfilling, notifications), PI Vision, DataLink, PI Web API, interfaces, connectors, adapters, CONNECT data services, licensing, installation, troubleshooting — before answering from memory, even when the question seems simple. Also use alongside live PI System tools when a task needs what a feature means or how it is configured.
 ---
 
 # PI System documentation corpus
