@@ -17,7 +17,7 @@ const USER_AGENT = "docs-capture/1.0";
 export class NotFoundError extends Error {}
 export class RobotsError extends Error {}
 
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const sleep = (ms) => new Promise((r) => setTimeout(r, Math.max(0, ms))); // a negative delay makes Node print a warning
 
 let lastRequest = 0;
 
